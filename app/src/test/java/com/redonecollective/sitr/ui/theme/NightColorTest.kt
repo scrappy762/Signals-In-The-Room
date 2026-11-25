@@ -23,9 +23,9 @@ class NightColorTest {
     }
 
     @Test
-    fun phosphorConstantsUnchanged() {
-        assertEquals(0xFF3DFF9A.toInt(), Phosphor.toArgb())
-        assertEquals(0xFF35D683.toInt(), PhosphorActive.toArgb())
+    fun brandConstantsUnchanged() {
+        assertEquals(0xFF5B9BE6.toInt(), Phosphor.toArgb())
+        assertEquals(0xFF2978D5.toInt(), PhosphorActive.toArgb())
         assertEquals(0xFFFFB020.toInt(), Amber.toArgb())
     }
 

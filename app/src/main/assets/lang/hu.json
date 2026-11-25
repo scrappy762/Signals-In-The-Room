@@ -1277,7 +1277,7 @@
     "ui.could.not.write.debrief": "A kiértékelés PDF nem írható",
     "ui.writing.debrief": "Kiértékelés írása…",
     "ui.could.not.write.debrief.2": "A kiértékelés nem írható",
-    "ui.fieldwatch.field.debrief.last": "Signals in the Room terepi kiértékelés — utolsó 15 perc",
+    "ui.fieldwatch.field.debrief.last": "SITR terepi kiértékelés — utolsó 15 perc",
     "ui.gathering.sit": "Figyelés gyűjtése…",
     "ui.looking.up.place.names": "Helynevek keresése…",
     "ui.building.debrief": "Kiértékelés készítése…",

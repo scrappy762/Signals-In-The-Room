@@ -1197,7 +1197,7 @@
     "ui.looking.up.place.names": "Fletti upp örnefni…",
     "ui.building.debrief": "Bý til samantekt…",
     "ui.building.ai.export.prompt": "Bý til beiðni AI útflutnings…",
-    "ui.fieldwatch.ai.export.last": "Signals in the Room AI útflutningur — síðustu 15 mínútur",
+    "ui.fieldwatch.ai.export.last": "SITR AI útflutningur — síðustu 15 mínútur",
     "ui.could.not.build.ai": "Ekki tókst að búa til AI útflutning",
     "ui.device.detail": "Smáatriði tækis",
     "ui.could.not.share.device": "Ekki tókst að deila smáatriðum tækis",

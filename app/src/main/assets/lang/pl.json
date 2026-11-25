@@ -1287,7 +1287,7 @@
     "ui.looking.up.place.names": "Szukanie nazw miejsc…",
     "ui.building.debrief": "Budowanie odprawy…",
     "ui.building.ai.export.prompt": "Budowanie tekstu eksportu AI…",
-    "ui.fieldwatch.ai.export.last": "Eksport AI Signals in the Room — ostatnie 15 minut",
+    "ui.fieldwatch.ai.export.last": "Eksport AI SITR — ostatnie 15 minut",
     "ui.could.not.build.ai": "Nie udało się zbudować eksportu AI",
     "ui.device.detail": "Szczegół urządzenia",
     "ui.could.not.share.device": "Nie udało się udostępnić szczegółu",

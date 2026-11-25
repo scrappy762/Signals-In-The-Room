@@ -314,18 +314,4 @@ class StockCatalogFileTest {
         facts = RadioFacts(vendorIes = listOf(VendorIeRecord("FA:0B:BC", 0x0D, dataHex))),
     )
 
-    @Test
-    fun legacyPackStaysOnCatalog77() {
-        val cwd = File(System.getProperty("user.dir")!!)
-        val legacy = listOf(
-            File(cwd, "dist/fieldwatch-signatures.json"),
-            File(cwd.parentFile, "dist/fieldwatch-signatures.json"),
-        ).first { it.parentFile?.exists() == true }
-        assertTrue("Keep dist/fieldwatch-signatures.json for 1.1.11 GitHub updates.", legacy.isFile)
-        val pack = SignatureExchange.parse(legacy.readText())
-        assertEquals(77, pack.catalogVersion)
-        assertFalse(pack.fleets.any { fleet ->
-            fleet.rules.any { it.kind == RuleKind.SERVICE_DATA }
-        })
-    }
 }

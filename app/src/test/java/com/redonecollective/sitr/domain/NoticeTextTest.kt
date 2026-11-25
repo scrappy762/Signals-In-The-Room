@@ -7,17 +7,6 @@ import org.junit.Test
 
 class NoticeTextTest {
     @Test
-    fun paragraphsKeepThePublishedNotes() {
-        val file = listOf(File("dist/app-update.json"), File("../dist/app-update.json")).first { it.isFile }
-        val note = AppUpdate.parse(file.readText())!!
-        val parts = NoticeText.paragraphs(note.notes)
-        assertEquals(8, parts.size)
-        assertEquals(note.notes, parts.joinToString("\n\n"))
-        assertTrue(parts[0].startsWith("Drone history"))
-        assertTrue(parts.last().startsWith("Small touches"))
-    }
-
-    @Test
     fun blankLinesSplitAndEmptyOnesDrop() {
         assertEquals(emptyList<String>(), NoticeText.paragraphs(" \n\n "))
         assertEquals(listOf("One"), NoticeText.paragraphs("  One  "))

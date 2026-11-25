@@ -781,7 +781,7 @@ class LanguagePackTest {
 
     @Test
     fun authorGuideExists() {
-        val guide = repoFile("../docs/language-pack-author-guide.md")
+        val guide = repoFile("../docs/reference/language-pack-author-guide.md")
         val text = guide.readText()
         assertTrue(text.contains("Export English template"))
         assertTrue(text.contains("count: {n}"))

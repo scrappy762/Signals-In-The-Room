@@ -1283,7 +1283,7 @@
     "ui.could.not.write.debrief": "Değerlendirme PDF yazılamadı",
     "ui.writing.debrief": "Değerlendirme yazılıyor…",
     "ui.could.not.write.debrief.2": "Değerlendirme yazılamadı",
-    "ui.fieldwatch.field.debrief.last": "Signals in the Room saha değerlendirmesi — son 15 dakika",
+    "ui.fieldwatch.field.debrief.last": "SITR saha değerlendirmesi — son 15 dakika",
     "ui.gathering.sit": "Oturum toplanıyor…",
     "ui.looking.up.place.names": "Yer adları aranıyor…",
     "ui.building.debrief": "Değerlendirme hazırlanıyor…",
