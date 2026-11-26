@@ -9,7 +9,26 @@ Offline Android TSCM field app for operators, by Red One Collective.
 ## Builds
 
 Every push to `main` runs the unit tests and builds a debug APK in GitHub Actions.
-Download it from the **Actions** tab → latest run → **Artifacts** → `signals-in-the-room-debug-apk`.
+Download it from the **Actions** tab → latest run → **Artifacts** → `SITR-<version>` (e.g. SITR-0.1.12).
+
+## Offline
+
+The app never uses the internet. The INTERNET permission is kept only for two local links:
+the external SDR driver on this phone (127.0.0.1) and an optional TAK feed on a local network.
+
+- **Offline maps:** Settings → Location & maps → Import map file (raster `.mbtiles`).
+- **Known-camera lists:** Settings → Known cameras → Choose file (GeoJSON, plain or `.gz`).
+- **Signature catalog updates:** Settings → Signatures → Import.
+- **App updates:** install a newer `SITR-<version>.apk` by hand.
+
+## External SDR (24 MHz – 1.7 GHz)
+
+1. Install the free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`, the driver RF Analyzer uses) on the phone.
+2. Plug the receiver in with a USB-C OTG adapter.
+3. Choose **External SDR · 24 MHz – 1.7 GHz** as the receiver, then open **Spectrum** from the header.
+4. Connect, start a sweep, optionally save a baseline outside the room, then sweep the room. Save the signal list as CSV for analysis.
+
+Hits are ranked with the TSCM frequency plan in `domain/TscmFrequencyPlan.kt`.
 
 ## Roadmap
 

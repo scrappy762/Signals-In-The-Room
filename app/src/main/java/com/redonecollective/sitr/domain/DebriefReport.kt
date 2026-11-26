@@ -853,7 +853,7 @@ object DebriefReport {
     }
 
     /**
-     * GPS / places / co-travel block for the AI Export prompt. Same heuristics
+     * GPS / places / co-travel block for the Smart Summary prompt. Same heuristics
      * as the field debrief; markdown so a chat model can cite it.
      */
     fun gpsAnalystMarkdown(

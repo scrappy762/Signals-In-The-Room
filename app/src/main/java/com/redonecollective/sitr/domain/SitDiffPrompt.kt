@@ -1,7 +1,7 @@
 package com.redonecollective.sitr.domain
 
 /**
- * Paste-ready addendum prompt for Reports → Compare sits → AI Export.
+ * Paste-ready addendum prompt for Reports → Compare sits → Smart Summary.
  * Onboard compare is verbatim. Working data is overlap + exclusive Extra attention /
  * Named radios — not a second inventory.
  */

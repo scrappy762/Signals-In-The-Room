@@ -144,7 +144,7 @@ object SitExport {
             .trim('-')
             .take(24)
             .ifBlank { "sit" }
-        val prefix = if (kind == LogExportKind.WIGLE) "Mobile-TSCM-Sweep-sit-wigle" else "Mobile-TSCM-Sweep-sit"
+        val prefix = if (kind == LogExportKind.WIGLE) "TSCM-Sweep-sit-wigle" else "TSCM-Sweep-sit"
         val ext = when (kind) {
             LogExportKind.LOG_CSV, LogExportKind.WIGLE -> "csv"
             LogExportKind.LOG_JSONL -> "jsonl"
@@ -164,13 +164,13 @@ object SitExport {
     }
 
     fun subject(kind: LogExportKind, sitName: String): String = when (kind) {
-        LogExportKind.LOG_CSV -> "Mobile TSCM sweep $sitName (CSV)"
-        LogExportKind.LOG_JSONL -> "Mobile TSCM sweep $sitName (JSON lines)"
-        LogExportKind.GPX -> "Mobile TSCM sweep $sitName (GPX)"
-        LogExportKind.KML -> "Mobile TSCM sweep $sitName (KML)"
-        LogExportKind.GEOJSON -> "Mobile TSCM sweep $sitName (GeoJSON)"
-        LogExportKind.WIGLE -> "Mobile TSCM sweep $sitName (WiGLE CSV)"
-        LogExportKind.ATAK -> "Mobile TSCM sweep $sitName (ATAK)"
+        LogExportKind.LOG_CSV -> "TSCM sweep $sitName (CSV)"
+        LogExportKind.LOG_JSONL -> "TSCM sweep $sitName (JSON lines)"
+        LogExportKind.GPX -> "TSCM sweep $sitName (GPX)"
+        LogExportKind.KML -> "TSCM sweep $sitName (KML)"
+        LogExportKind.GEOJSON -> "TSCM sweep $sitName (GeoJSON)"
+        LogExportKind.WIGLE -> "TSCM sweep $sitName (WiGLE CSV)"
+        LogExportKind.ATAK -> "TSCM sweep $sitName (ATAK)"
     }
 
     fun emptyHint(kind: LogExportKind, radios: LogExportRadios): String {

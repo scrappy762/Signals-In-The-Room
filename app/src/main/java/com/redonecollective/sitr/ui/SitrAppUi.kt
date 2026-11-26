@@ -20,6 +20,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import com.redonecollective.sitr.ui.screen.SpectrumScreen
+import com.redonecollective.sitr.domain.ReceiverSource
+import androidx.compose.material.icons.outlined.GraphicEq
+import com.redonecollective.sitr.domain.OperatingMode
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -125,6 +130,7 @@ import com.redonecollective.sitr.domain.wifiHeader
 import com.redonecollective.sitr.domain.ListSort
 import com.redonecollective.sitr.domain.StrengthSort
 import com.redonecollective.sitr.domain.ViewMode
+import com.redonecollective.sitr.domain.FirstRunDisclaimer
 import com.redonecollective.sitr.domain.SitrDisclaimer
 import com.redonecollective.sitr.domain.disclaimerOk
 import com.redonecollective.sitr.radio.RadioPermissions
@@ -156,6 +162,7 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val language by vm.language.collectAsStateWithLifecycle()
     val languageRev by LanguageText.revision.collectAsStateWithLifecycle()
+    val operatingMode by vm.mode.collectAsStateWithLifecycle()
     val importLanguage = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(vm::importLanguageFromUri) }
@@ -173,6 +180,12 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
                 DisclaimerGate(onAccept = vm::acceptDisclaimer)
             } else if (!state.permissionsOk) {
                 PermissionGate(onRequestPermissions)
+            } else if (operatingMode == null) {
+                ModePicker(
+                    receiver = state.settings.receiver,
+                    onReceiver = vm::setReceiver,
+                    onChoose = vm::chooseMode,
+                )
             } else {
                 SitrShell(state, vm)
             }
@@ -211,24 +224,50 @@ private fun DisclaimerGate(onAccept: () -> Unit) {
             .padding(horizontal = 28.dp, vertical = 24.dp),
     ) {
         Text(
-            LanguageText.text("ui.disclaimer.license"),
+            FirstRunDisclaimer.TITLE,
             style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.SemiBold,
             color = ink,
         )
-        Text(
-            LanguageText.text("ui.disclaimer.label"),
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = ink,
-            modifier = Modifier.padding(top = 20.dp),
-        )
-        Text(
-            SitrDisclaimer.firstRunDisclaimer,
-            style = MaterialTheme.typography.bodyMedium,
-            color = ink,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        val muted = MaterialTheme.colorScheme.onSurfaceVariant
+        for (block in FirstRunDisclaimer.blocks) {
+            block.heading?.let { heading ->
+                Text(
+                    heading,
+                    style = if (block.level == 1) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                    fontWeight = if (block.level == 1) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (block.level == 1) MaterialTheme.colorScheme.primary else ink,
+                    modifier = Modifier.padding(top = if (block.level == 1) 22.dp else 14.dp),
+                )
+            }
+            for (paragraph in block.paragraphs) {
+                Text(
+                    paragraph,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = ink,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            for (bullet in block.bullets) {
+                Row(Modifier.padding(top = 6.dp, start = 4.dp)) {
+                    Text("\u2022", style = MaterialTheme.typography.bodyMedium, color = muted)
+                    Text(
+                        bullet,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = ink,
+                        modifier = Modifier.padding(start = 10.dp),
+                    )
+                }
+            }
+            for (paragraph in block.closing) {
+                Text(
+                    paragraph,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = ink,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+        }
         Text(
             SitrDisclaimer.LICENSE_TITLE,
             style = MaterialTheme.typography.titleMedium,
@@ -413,7 +452,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                 Text(
                     when {
                         LanguageText.text("ui.sit.compare") in m && "pdf" in m -> LanguageText.text("ui.sit.compare.pdf")
-                        LanguageText.text("ui.sit.compare") in m && "ai" in m -> LanguageText.text("ui.sit.compare.ai.export")
+                        "compare" in m && LanguageText.text("ui.ai.export.2") in m -> LanguageText.text("ui.sit.compare.ai.export")
                         LanguageText.text("ui.sit.compare") in m -> LanguageText.text("ui.sit.compare.2")
                         LanguageText.text("ui.ai.export.2") in m || LanguageText.text("ui.ai.export.2") in m -> LanguageText.text("ui.ai.export")
                         "pdf" in m -> LanguageText.text("ui.debrief.pdf")
@@ -613,7 +652,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                         LanguageText.text("ui.fieldwatch.sit.paused")
                                     state.sit.open != null -> LanguageText.text("ui.fieldwatch.sit")
                                     state.displayPaused -> LanguageText.text("ui.fieldwatch.paused")
-                                    else -> "SIGNALS IN THE ROOM"
+                                    else -> (vm.mode.collectAsStateWithLifecycle().value?.title() ?: "Signals in the Room").uppercase()
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -690,6 +729,22 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                         }
                     },
                     actions = {
+                        if (state.settings.receiver == ReceiverSource.SDR_24M_1_7G) {
+                            IconButton(onClick = { nav.navigate("sdr") { launchSingleTop = true } }) {
+                                Icon(
+                                    Icons.Outlined.GraphicEq,
+                                    "Spectrum sweep, external SDR 24 MHz to 1.7 GHz",
+                                    tint = if (route == "sdr") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        IconButton(onClick = vm::changeMode) {
+                            Icon(
+                                Icons.Outlined.SwapHoriz,
+                                "Switch between Static Sweep and Mobile Survey",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
                         if (route == "live") {
                             IconButton(
                                 onClick = {
@@ -819,14 +874,20 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
         ) {
             composable("live") {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    LivePane(
-                        state = state,
-                        vm = vm,
-                        onOpen = {
-                            vm.select(it)
-                            nav.navigate("detail")
-                        },
-                    )
+                    val staticMode = vm.mode.collectAsStateWithLifecycle().value == OperatingMode.STATIC
+                    Column(Modifier.fillMaxSize()) {
+                        if (staticMode) StaticSweepBar(state, vm)
+                        Box(Modifier.weight(1f)) {
+                            LivePane(
+                                state = state,
+                                vm = vm,
+                                onOpen = {
+                                    vm.select(it)
+                                    nav.navigate("detail")
+                                },
+                            )
+                        }
+                    }
                     AnimatedVisibility(
                         visible = state.settings.scanControlsExpanded,
                         enter = fadeIn(),
@@ -890,6 +951,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                 )
             }
             composable("filters") { FiltersScreen(state, vm) }
+            composable("sdr") { SpectrumScreen(vm.sdr) }
             composable("reports") {
                 ReportsScreen(
                     state = state,

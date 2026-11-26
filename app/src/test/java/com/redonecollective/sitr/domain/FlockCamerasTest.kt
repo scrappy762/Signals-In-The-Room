@@ -347,14 +347,6 @@ class FlockCamerasTest {
     }
 
     @Test
-    fun aFailedDownloadNamesTheCause() {
-        assertEquals(FlockFiles.Reason.REACH, FlockFiles.failReason(UnknownHostException("list")))
-        assertEquals(FlockFiles.Reason.REACH, FlockFiles.failReason(SocketTimeoutException("timed out")))
-        assertEquals(FlockFiles.Reason.TRUST, FlockFiles.failReason(SSLHandshakeException("bad cert")))
-        assertEquals(FlockFiles.Reason.OTHER, FlockFiles.failReason(IllegalStateException("other")))
-    }
-
-    @Test
     fun aBrokenCameraFileReadsAsNothing() {
         val dir = tempDir()
         val junk = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)

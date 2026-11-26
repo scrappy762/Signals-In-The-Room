@@ -55,6 +55,68 @@ internal object RadioKindSerializer : KSerializer<RadioKind> {
 }
 
 @Serializable
+/**
+ * Which receiver the operator is sweeping with. Labels use frequency ranges, not product names.
+ * Only [PHONE] scans in this build; the SDR choices are saved for the coming SDR support.
+ */
+@Serializable
+enum class ReceiverSource {
+    PHONE,
+    SDR_24M_1_7G,
+    SDR_1M_6G,
+    ;
+
+    fun label(): String = when (this) {
+        PHONE -> "Phone Wi-Fi / Bluetooth \u00b7 2.4 & 5 GHz"
+        SDR_24M_1_7G -> "External SDR \u00b7 24 MHz \u2013 1.7 GHz"
+        SDR_1M_6G -> "External SDR \u00b7 1 MHz \u2013 6 GHz"
+    }
+
+    fun detail(): String = when (this) {
+        PHONE -> "This phone's own radios. Lists Wi-Fi access points and Bluetooth devices by name and maker."
+        SDR_24M_1_7G -> "USB receiver covering 24 MHz to 1.7 GHz: VHF/UHF bugs, body wires, 433/915 MHz devices, L-band video. Needs the free Rtl-sdr driver app. Phone Wi-Fi/Bluetooth keeps scanning too."
+        SDR_1M_6G -> "USB receiver covering 1 MHz to 6 GHz: HF through 2.4 and 5.8 GHz video, plus everything in between."
+    }
+
+    /** Settings list summary. */
+    fun shortLabel(): String = when (this) {
+        PHONE -> "Phone radios"
+        SDR_24M_1_7G -> "SDR 24 MHz\u20131.7 GHz"
+        SDR_1M_6G -> "SDR 1 MHz\u20136 GHz"
+    }
+
+    /** Scans in this build. The 1 MHz – 6 GHz receiver is still to come. */
+    val available: Boolean get() = this != SDR_1M_6G
+
+    /** Tuning range for the frequency plan, or null for the phone. */
+    fun range(): TscmFrequencyPlan.Sdr? = when (this) {
+        PHONE -> null
+        SDR_24M_1_7G -> TscmFrequencyPlan.Sdr.RANGE_24M_1_7G
+        SDR_1M_6G -> TscmFrequencyPlan.Sdr.RANGE_1M_6G
+    }
+}
+
+/** Chosen on the mode screen at every launch. */
+enum class OperatingMode {
+    /** One room or site. Strength list, Hunt, optional baseline then room. */
+    STATIC,
+
+    /** Walking or driving. GPS path, live map, movers and trackers. */
+    MOBILE,
+    ;
+
+    fun title(): String = when (this) {
+        STATIC -> "Static Sweep"
+        MOBILE -> "Mobile Survey"
+    }
+
+    /** Prefix for a session's default name, so reports show which mode recorded it. */
+    fun sessionPrefix(): String = when (this) {
+        STATIC -> "Static sweep"
+        MOBILE -> "Mobile survey"
+    }
+}
+
 enum class ViewMode {
     RADAR, LIST, TIMELINE, HYBRID, BY_CLASS,
     ;
@@ -1388,6 +1450,8 @@ object MapCameraMarksSerializer : KSerializer<MapCameraMarks> {
 
 @Serializable
 data class AppSettings(
+    /** Receiver picked on the mode screen or Settings → Scanning. */
+    val receiver: ReceiverSource = ReceiverSource.PHONE,
     /** Kept in settings packs. The UI is always dark; Night mode is the red overlay. */
     val darkTheme: Boolean = true,
     val keepScreenOn: Boolean = true,
@@ -1622,6 +1686,8 @@ data class AppSettings(
     val cellWarnNew: Boolean = true,
     /** Warn when a 4G or 5G place drops to 2G or 3G. */
     val cellWarnDrop: Boolean = true,
+    /** Warn on any 2G connection, anywhere. US 2G is retired. */
+    val cellWarnAnyTwoG: Boolean = true,
     /**
      * Days after a place is opened. 0 is none: the first visit is the only quiet one.
      * Missing JSON is 3, the same start trusted networks use.
@@ -1681,7 +1747,7 @@ data class AppSettings(
     val batteryStopPct: Int = 5,
 )
 
-const val DISCLAIMER_REV = 3
+const val DISCLAIMER_REV = 4
 
 /** Bump when an upgrade should show the Live tour one more time. */
 const val LIVE_TOUR_REV = 1

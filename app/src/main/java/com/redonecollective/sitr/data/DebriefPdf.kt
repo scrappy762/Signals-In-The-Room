@@ -67,25 +67,25 @@ object DebriefPdf {
     private const val FOOTER_H = 36f
     private val INK by lazy { Color.parseColor("#12171C") }
     private val MUTED by lazy { Color.parseColor("#4A5560") }
-    private val PHOS by lazy { Color.parseColor("#0B7A48") }
-    private val HEADER_BG by lazy { Color.parseColor("#063D26") }
+    private val PHOS by lazy { Color.parseColor("#2978D5") }
+    private val HEADER_BG by lazy { Color.parseColor("#2978D5") }
     private val ALERT_BG by lazy { Color.parseColor("#FFF6E5") }
     private val ALERT_BAR by lazy { Color.parseColor("#C47A00") }
     private val RULE by lazy { Color.parseColor("#C5CDD4") }
-    private val TAKE_BG by lazy { Color.parseColor("#E8F5EE") }
+    private val TAKE_BG by lazy { Color.parseColor("#E8F1FB") }
     private val META_RULE by lazy { Color.parseColor("#E2E8ED") }
-    private val PLOT_PANEL by lazy { Color.parseColor("#F4F7F5") }
+    private val PLOT_PANEL by lazy { Color.parseColor("#F4F6F9") }
     private val PLOT_INNER by lazy { Color.parseColor("#FFFFFF") }
-    private val PLOT_GRID by lazy { Color.parseColor("#E4EBE6") }
-    private val PATH_OTHER by lazy { Color.parseColor("#4A6FA5") }
+    private val PLOT_GRID by lazy { Color.parseColor("#E4EAF2") }
+    private val PATH_OTHER by lazy { Color.parseColor("#64748B") }
     /** Same blue as the path on the phone. */
-    private val PATH_ROUTE by lazy { Color.parseColor("#3E78F0") }
+    private val PATH_ROUTE by lazy { Color.parseColor("#2978D5") }
     private val AIRCRAFT by lazy { Color.parseColor("#C47A00") }
     private val AIRCRAFT_INK by lazy { Color.parseColor("#111111") }
     private val CLASS_DISC by lazy { Color.parseColor("#FFB020") }
     private val PILOT_INK by lazy { Color.parseColor("#3D4A55") }
     private val PILOT_FILL by lazy { Color.parseColor("#F4F7FB") }
-    private val PATH_STAY by lazy { Color.parseColor("#35D683") }
+    private val PATH_STAY by lazy { Color.parseColor("#0E3A6B") }
     private val DOT_ATTENTION by lazy { Color.parseColor("#E53935") }
     private val DOT_BOOKMARK by lazy { Color.parseColor("#0288D1") }
     private val GNSS_INK by lazy { Color.parseColor("#B91C1C") }
@@ -400,7 +400,7 @@ object DebriefPdf {
             val barRight = PAGE_W - MARGIN - numW - detailW - 8f
             fun drawOne(value: Int, top: Float, color: Int) {
                 val track = Paint().apply {
-                    this.color = Color.parseColor("#E6EEE9")
+                    this.color = Color.parseColor("#E6ECF5")
                     style = Paint.Style.FILL
                     isAntiAlias = true
                 }
@@ -1701,15 +1701,15 @@ object DebriefPdf {
         val bg = Paint().apply { color = HEADER_BG; style = Paint.Style.FILL }
         canvas.drawRect(0f, 0f, PAGE_W.toFloat(), HEADER_H, bg)
         val title = Paint().apply {
-            color = Color.parseColor("#9DC2ED")
+            color = Color.WHITE
             textSize = 11f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             isAntiAlias = true
             letterSpacing = 0.12f
         }
-        canvas.drawText("MOBILE TSCM SWEEP REPORT", MARGIN, 26f, title)
+        canvas.drawText("TSCM SWEEP REPORT", MARGIN, 26f, title)
         val sub = Paint().apply {
-            color = Color.parseColor("#C8D0D8")
+            color = Color.parseColor("#DCE9F9")
             textSize = 9f
             isAntiAlias = true
             letterSpacing = 0.08f

@@ -44,6 +44,7 @@ import com.redonecollective.sitr.data.ImportFiles
 import com.redonecollective.sitr.data.SensorList
 import com.redonecollective.sitr.data.PathTiles
 import com.redonecollective.sitr.data.PlaceLookup
+import com.redonecollective.sitr.data.OfflineMap
 import com.redonecollective.sitr.domain.DeviceDetailPrompt
 import com.redonecollective.sitr.domain.DeviceDetailText
 import com.redonecollective.sitr.domain.DebriefDoc
@@ -53,6 +54,8 @@ import com.redonecollective.sitr.domain.DebriefPrompt
 import com.redonecollective.sitr.domain.DebriefReport
 import com.redonecollective.sitr.domain.DefaultCatalog
 import com.redonecollective.sitr.domain.DISCLAIMER_REV
+import com.redonecollective.sitr.domain.OperatingMode
+import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.disclaimerOk
 import com.redonecollective.sitr.domain.FilterEngine
 import com.redonecollective.sitr.domain.FlockCamera
@@ -1091,6 +1094,64 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         if (RadioPermissions.granted(app)) app.startScanning()
     }
 
+    /** External 24 MHz – 1.7 GHz receiver sweep. */
+    val sdr = SdrController(viewModelScope, app)
+
+    private val _mode = MutableStateFlow<OperatingMode?>(null)
+
+    /** Null until the operator picks Static Sweep or Mobile Survey. Asked at every launch. */
+    val mode: StateFlow<OperatingMode?> = _mode.asStateFlow()
+
+    /**
+     * Applies the mode's starting layout. Only view, sort, GPS and the live map change;
+     * every feature stays reachable by hand.
+     */
+    fun chooseMode(mode: OperatingMode) {
+        _mode.value = mode
+        viewModelScope.launch {
+            app.config.update { config ->
+                val s = config.settings
+                val next = when (mode) {
+                    OperatingMode.STATIC -> s.copy(
+                        viewMode = ViewMode.LIST,
+                        listSort = ListSort.STRENGTH,
+                        showLivePath = false,
+                    )
+                    OperatingMode.MOBILE -> {
+                        if (!s.showLivePath) armLivePath()
+                        s.copy(
+                            viewMode = ViewMode.HYBRID,
+                            tagLocation = true,
+                            showLivePath = true,
+                        )
+                    }
+                }
+                config.copy(settings = next)
+            }
+        }
+    }
+
+    fun setReceiver(receiver: ReceiverSource) {
+        updateSettings { it.copy(receiver = receiver) }
+    }
+
+    /** Header switch: back to the mode screen. An open session keeps recording. */
+    fun changeMode() {
+        _mode.value = null
+    }
+
+    /** Optional Static Sweep baseline: a session named Baseline, recorded outside or in the hallway. */
+    fun startBaseline() = startSit("$BASELINE_PREFIX · ${Sit.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())}")
+
+    fun startRoomSweep() = startSit(defaultSitName())
+
+    /** Compare PDF: room sweep against its baseline. */
+    fun compareRoomToBaseline(roomId: String, baselineId: String) {
+        app.sits.select(roomId)
+        app.sits.selectCompare(baselineId)
+        startSitComparePdf()
+    }
+
     fun acceptDisclaimer() {
         viewModelScope.launch {
             app.config.update {
@@ -1993,6 +2054,43 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Deletes saved map pictures. Plate readers and other sensors stay. */
+    private val _offlineMap = MutableStateFlow<OfflineMap.Info?>(null)
+
+    /** The imported offline map, or null. */
+    val offlineMap: StateFlow<OfflineMap.Info?> = _offlineMap.asStateFlow()
+
+    private val _offlineMapNote = MutableStateFlow<String?>(null)
+    val offlineMapNote: StateFlow<String?> = _offlineMapNote.asStateFlow()
+
+    fun refreshOfflineMap() {
+        viewModelScope.launch {
+            _offlineMap.value = withContext(Dispatchers.IO) { OfflineMap.info(app) }
+        }
+    }
+
+    fun importOfflineMap(uri: Uri) {
+        _offlineMapNote.value = "Importing map file\u2026"
+        viewModelScope.launch {
+            val info = withContext(Dispatchers.IO) { OfflineMap.import(app, uri) }
+            if (info != null) {
+                _offlineMap.value = info
+                _offlineMapNote.value = "Map imported. Move or zoom the map to draw it."
+                updateSettings { it.copy(onlineLookup = true) }
+            } else {
+                _offlineMap.value = withContext(Dispatchers.IO) { OfflineMap.info(app) }
+                _offlineMapNote.value = "That file is not a readable raster MBTiles map. The current map is unchanged."
+            }
+        }
+    }
+
+    fun removeOfflineMap() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { OfflineMap.remove(app) }
+            _offlineMap.value = null
+            _offlineMapNote.value = "Offline map removed."
+        }
+    }
+
     fun clearSavedMaps() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { PathTiles.clearSaved(app) }
@@ -2108,7 +2206,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         displayPaused.value = !displayPaused.value
     }
 
-    fun defaultSitName(): String = Sit.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())
+    fun defaultSitName(): String {
+        val stamp = Sit.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())
+        val mode = _mode.value ?: return stamp
+        return "${mode.sessionPrefix()} · $stamp"
+    }
 
     fun startSit(name: String) {
         viewModelScope.launch {
@@ -2153,7 +2255,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief")
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "Mobile-TSCM-Sweep-compare-$stamp.txt")
+                val file = File(dir, "TSCM-Sweep-compare-$stamp.txt")
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     doc.writePlainText(file) { frac ->
@@ -2195,7 +2297,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief").apply { mkdirs() }
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "Mobile-TSCM-Sweep-compare-$stamp.pdf")
+                val file = File(dir, "TSCM-Sweep-compare-$stamp.pdf")
                 val tiles = pathTilesForFigure(doc.pathFigure)
                 val extraTiles = doc.extraFigures.map { pathTilesForFigure(it) }
                 publishExport(0.38f, laying)
@@ -2246,7 +2348,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     type = "text/plain"
                     putExtra(
                         Intent.EXTRA_SUBJECT,
-                        "Signals in the Room sit compare AI export — ${thisSide.name} vs ${second.name}",
+                        "Compare Smart Summary — ${thisSide.name} vs ${second.name}",
                     )
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
@@ -2628,42 +2730,15 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             updateSettings { if (list == SensorList.PLATES) it.copy(flockLayer = true) else it.copy(sensorLayer = true) }
             return
         }
-        if (!PlaceLookup.online(app)) {
-            flow.update { it.note("settings.layer.needs.network") }
-            return
-        }
         flow.update { it.note(null, confirm = true) }
     }
 
+    /** Offline-only: Update asks for a newer list file instead of checking online. */
     private fun updateSensorList(list: SensorList) {
         val flow = layerFlow(list)
         val enabled = if (list == SensorList.PLATES) app.config.settings.flockLayer else app.config.settings.sensorLayer
         if (flow.value.busy || !enabled) return
-        viewModelScope.launch {
-            try {
-                if (!PlaceLookup.online(app)) {
-                    flow.update { it.note("settings.layer.needs.network") }
-                    return@launch
-                }
-                val header = withContext(Dispatchers.IO) { FlockFiles.peek(app.filesDir, list) }
-                if (list.refillFlockOnly && header != null && header.version < FlockFiles.ALL_PLATES) {
-                    flow.update { it.note(null, confirm = true, confirmUpdate = true) }
-                    return@launch
-                }
-                when (val probe = withContext(Dispatchers.IO) { FlockFiles.probe(app.filesDir, list) }) {
-                    FlockFiles.Probe.Same ->
-                        flow.update { it.note("settings.layer.current") }
-                    FlockFiles.Probe.Changed ->
-                        flow.update { it.note(null, confirm = true, confirmUpdate = true) }
-                    is FlockFiles.Probe.Failed ->
-                        flow.update { it.fail(probe.reason, probe.code, keep = true) }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (error: Exception) {
-                flow.update { it.fail(FlockFiles.failReason(error), keep = true) }
-            }
-        }
+        flow.update { it.note(null, confirm = true, confirmUpdate = true) }
     }
 
     private fun confirmSensorDownload(list: SensorList) {
@@ -2716,6 +2791,57 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 throw e
             } catch (error: Exception) {
                 sensorDownloadFailed(list, FlockFiles.failReason(error), 0)
+            }
+        }
+    }
+
+    fun importFlockFile(uri: Uri) = importSensorFile(SensorList.PLATES, uri)
+
+    fun importOtherSensorFile(uri: Uri) = importSensorFile(SensorList.OTHER, uri)
+
+    /** Camera list from a file the operator copied onto the phone. Replaces the online download. */
+    private fun importSensorFile(list: SensorList, uri: Uri) {
+        val flow = layerFlow(list)
+        if (flow.value.busy) return
+        flow.update { it.note(null).copy(busy = true, percent = 0, processing = true) }
+        viewModelScope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    val bytes = app.contentResolver.openInputStream(uri)?.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(256 * 1024)
+                        var total = 0L
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > FlockFiles.MAX_BYTES) return@use null
+                            out.write(buf, 0, n)
+                        }
+                        out.toByteArray()
+                    }
+                    if (bytes == null) FlockFiles.Fetch.Failed(FlockFiles.Reason.LARGE)
+                    else FlockFiles.importFile(app.filesDir, bytes, list)
+                }
+                when (result) {
+                    is FlockFiles.Fetch.Saved -> {
+                        flow.update {
+                            it.note(null).copy(busy = false, processing = false, percent = 100, savedAt = result.savedAt, fullList = true)
+                        }
+                        val already = if (list == SensorList.PLATES) app.config.settings.flockLayer else app.config.settings.sensorLayer
+                        if (already) app.syncFlock(force = true)
+                        else updateSettings {
+                            if (list == SensorList.PLATES) it.copy(flockLayer = true) else it.copy(sensorLayer = true)
+                        }
+                    }
+                    FlockFiles.Fetch.Current -> flow.update { it.copy(busy = false, processing = false) }
+                    is FlockFiles.Fetch.Failed -> sensorDownloadFailed(list, result.reason, result.code)
+                }
+            } catch (e: CancellationException) {
+                flow.update { it.copy(busy = false, processing = false) }
+                throw e
+            } catch (error: Exception) {
+                sensorDownloadFailed(list, FlockFiles.Reason.READ, 0)
             }
         }
     }
@@ -3105,7 +3231,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestedSignaturesName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
             .format(java.util.Date())
-        return "Mobile-TSCM-Sweep-signatures-$stamp.rsi"
+        return "TSCM-Sweep-signatures-$stamp.rsi"
     }
 
     private fun signaturePackJson(): String {
@@ -3453,7 +3579,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestedSettingsName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
             .format(java.util.Date())
-        return "Mobile-TSCM-Sweep-settings-$stamp.json"
+        return "TSCM-Sweep-settings-$stamp.json"
     }
 
     private fun settingsPackJson(): String {
@@ -4154,7 +4280,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief").apply { mkdirs() }
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "Mobile-TSCM-Sweep-report-$stamp.pdf")
+                val file = File(dir, "TSCM-Sweep-report-$stamp.pdf")
                 val tiles = pathTilesForFigure(doc.pathFigure)
                 val extraTiles = doc.extraFigures.map { pathTilesForFigure(it) }
                 publishExport(0.38f, laying)
@@ -4191,7 +4317,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief")
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "Mobile-TSCM-Sweep-report-$stamp.txt")
+                val file = File(dir, "TSCM-Sweep-report-$stamp.txt")
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     doc.writePlainText(file) { frac ->
@@ -4247,7 +4373,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun debriefSubject(doc: DebriefDoc): String =
-        if (doc.heading.startsWith("MOBILE TSCM SWEEP")) doc.heading else LanguageText.text("ui.fieldwatch.field.debrief.last")
+        if (doc.heading.startsWith("TSCM SWEEP")) doc.heading else LanguageText.text("ui.fieldwatch.field.debrief.last")
 
     /** [roof] leaves room for the text file or the PDF that follows this build. */
     private suspend fun fieldDebriefDoc(roof: Float): DebriefDoc {
@@ -4401,7 +4527,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     type = "text/plain"
                     putExtra(
                         Intent.EXTRA_SUBJECT,
-                        if (window != null) "Signals in the Room AI export — sit ${window.sitName}"
+                        if (window != null) "Smart Summary — session ${window.sitName}"
                         else LanguageText.text("ui.fieldwatch.ai.export.last"),
                     )
                     putExtra(Intent.EXTRA_TEXT, text)
@@ -4411,7 +4537,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     active = false,
                     progress = 1f,
                     share = intent,
-                    shareTitle = "AI Export",
+                    shareTitle = "Smart Summary",
                 )
             }.onFailure { err ->
                 _export.value = ExportUi(error = err.message ?: LanguageText.text("ui.could.not.build.ai"))
@@ -4483,7 +4609,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Signals in the Room AI export — $title")
+                    putExtra(Intent.EXTRA_SUBJECT, "Smart Summary — $title")
                     putExtra(Intent.EXTRA_TEXT, text)
                 }
             }.onSuccess { intent ->
@@ -4491,7 +4617,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     active = false,
                     progress = 1f,
                     share = intent,
-                    shareTitle = "AI Export",
+                    shareTitle = "Smart Summary",
                 )
             }.onFailure { err ->
                 _export.value = ExportUi(error = err.message ?: LanguageText.text("ui.could.not.build.ai"))
@@ -5137,6 +5263,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     companion object {
+        /** Session name prefix for the optional Static Sweep baseline. */
+        const val BASELINE_PREFIX = "Baseline"
         private const val FLASH_MS = 1_000L
     }
 }
