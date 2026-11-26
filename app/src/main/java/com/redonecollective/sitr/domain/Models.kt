@@ -54,7 +54,6 @@ internal object RadioKindSerializer : KSerializer<RadioKind> {
     }
 }
 
-@Serializable
 /**
  * Which receiver the operator is sweeping with. Labels use frequency ranges, not product names.
  * Only [PHONE] scans in this build; the SDR choices are saved for the coming SDR support.
@@ -117,6 +116,7 @@ enum class OperatingMode {
     }
 }
 
+@Serializable
 enum class ViewMode {
     RADAR, LIST, TIMELINE, HYBRID, BY_CLASS,
     ;
