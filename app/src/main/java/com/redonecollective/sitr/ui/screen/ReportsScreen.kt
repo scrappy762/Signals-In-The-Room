@@ -723,7 +723,7 @@ fun ReportsScreen(
                                 selected = state.sit.compareId == row.id,
                                 enabled = !exporting,
                                 title = row.name,
-                                subtitle = "${Sit.defaultName(row.startAt)} · $dur · ${row.radioCount} radios",
+                                subtitle = "${Sweep.defaultName(row.startAt)} · $dur · ${row.radioCount} radios",
                                 onSelect = { vm.selectCompareSit(row.id) },
                             )
                         }

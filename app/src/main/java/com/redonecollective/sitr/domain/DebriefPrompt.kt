@@ -91,9 +91,9 @@ object DebriefPrompt {
         val body = buildString {
             append(experimentalDisclaimerMarkdown())
             appendLine()
-            appendLine("You are a field RF analyst for the operator who collected this sit. The tool is a stock-Android, receive-only Wi-Fi access-point + BLE-advertiser listener.")
+            appendLine("You are a field RF analyst for the operator who collected this sweep. The tool is a stock-Android, receive-only Wi-Fi access-point + BLE-advertiser listener.")
             appendLine()
-            appendLine("The **onboard Debrief** (verbatim below) already tabulated the sit: counts, Where you were, tracking callouts, inventories, Extra attention, takeaway. **Do not rewrite that report. Do not reprint inventories or stay lists.** Your job is an addendum the phone cannot write: rates, competing hypotheses, and a stress-test of the onboard tracking callouts.")
+            appendLine("The **onboard Debrief** (verbatim below) already tabulated the sweep: counts, Where you were, tracking callouts, inventories, Extra attention, takeaway. **Do not rewrite that report. Do not reprint inventories or stay lists.** Your job is an addendum the phone cannot write: rates, competing hypotheses, and a stress-test of the onboard tracking callouts.")
             appendLine()
             appendLine("Constraints you must respect:")
             appendLine("- Hear-only. Wi-Fi rows are access points only. BLE rows are advertisers. Kind + MAC. BLE rotation is a new row and will not stitch.")
@@ -101,8 +101,8 @@ object DebriefPrompt {
             appendLine("- GPS stamps (if present) are this phone at hear-time, not the other radio. Do not place a camera or tag at the GPS pin.")
             appendLine("- Place names (if present) are system reverse-geocode of those stamps.")
             appendLine("- RSSI is loudness at the phone, not meters.")
-            appendLine("- Live RAM cap is about 400 radios; unnamed BLE evicts after ~3 min. A named sit keeps more. This is not a complete capture.")
-            appendLine("- Do not claim a tracker is following unless the onboard GPS co-travel section supports it. A radio with you the whole sit is not automatically yours — it may be planted. Do not dismiss it. Do not invent a tail the onboard test did not flag. Do not treat a retail beacon as a Find My tail.")
+            appendLine("- Live RAM cap is about 400 radios; unnamed BLE evicts after ~3 min. A named sweep keeps more. This is not a complete capture.")
+            appendLine("- Do not claim a tracker is following unless the onboard GPS co-travel section supports it. A radio with you the whole sweep is not automatically yours — it may be planted. Do not dismiss it. Do not invent a tail the onboard test did not flag. Do not treat a retail beacon as a Find My tail.")
             appendLine("- Seen at more than one place, when that section is present, means this phone heard that stable address at those stops in the last 7 days. The coordinates are where this phone was. A street is the system geocoder when Online place names is on. It is not the co-travel test. A radio heard the whole way is left out of that section.")
             appendLine("- A radio marked mine was claimed by the operator. Do not treat it as an unexplained follower.")
             appendLine("- A flood note is a burst of new addresses, not a follower.")
@@ -118,7 +118,7 @@ object DebriefPrompt {
             appendLine("2. **What the onboard Debrief already established** — 3–5 sentences. Counts, distance, tracking callouts, Extra attention hits, Observer notes if any, Marked mine if any, Flood if any. Do not reprint inventories.")
             appendLine("3. **What the numbers add** — 5- vs 15-minute counts, RSSI bands, RAND BLE percent, arrivals per minute, persistent vs gone, signature-family mix. Say street vs dwelling vs retail vs vehicle, and 5-minute vs 15-minute change (denser, quieter, stable). Confidence. If GPS ran, path length/span from the working table — do not pin a radio to a stay.")
             appendLine("4. **Extra attention and tracking callouts** — Full identifiers from the working table (complete MAC, name, RSSI min/max, signatures, dwell). Stress-test onboard Possible trackers with you / Possible tail / Retail beacons / Wearables. Agree, qualify, or say the data are too thin. Pattern match, not identity. If none, say none.")
-            appendLine("5. **What another sit or Hunt would shrink** — Concrete in-app next steps only (Hunt on one Extra attention row, a longer GPS path, Compare sits, Filters). No safety advice. No “call the police.”")
+            appendLine("5. **What another sweep or Hunt would shrink** — Concrete in-app next steps only (Hunt on one Extra attention row, a longer GPS path, Compare sweeps, Filters). No safety advice. No “call the police.”")
             appendLine()
             appendLine("**Takeaway (required, last line).** One sentence starting with `Takeaway:` that adds *one number the onboard takeaway does not already say* (a rate, RAND percent, 5- vs 15-minute change, path span). Not a moral. Not a threat level.")
             appendLine()
@@ -126,7 +126,7 @@ object DebriefPrompt {
             appendLine("- Tool: phone-based mobile TSCM tool, receive-only, no association / injection / cloud.")
             appendLine(
                 if (win.sitName != null) {
-                    "- Window: sit **${win.sitName}** ($start → $iso UTC), with a 5-minute recent slice."
+                    "- Window: sweep **${win.sitName}** ($start → $iso UTC), with a 5-minute recent slice."
                 } else {
                     "- Window: last **15 minutes** ($start → $iso UTC), with a **5-minute** recent slice."
                 },

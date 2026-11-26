@@ -248,7 +248,7 @@ object AircraftTrail {
             spanM = Geo.spanM(framed),
             caption = if (secondary) {
                 val line = LanguageText.text("report.craft.second")
-                if (line in base.caption || noted(base.caption, "second sit's advertised track", "second sit’s advertised track")) {
+                if (line in base.caption || noted(base.caption, "second sweep's advertised track", "second sweep’s advertised track")) {
                     base.caption
                 } else {
                     base.caption + " " + line

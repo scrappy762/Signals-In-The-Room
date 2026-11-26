@@ -23,12 +23,12 @@ object Automation {
     const val EXTRA_NAME = "com.redonecollective.sitr.extra.NAME"
     const val EXTRA_RADIOS = "com.redonecollective.sitr.extra.RADIOS"
 
-    const val ALREADY_OPEN = "A sit is already open."
-    const val NONE_OPEN = "No sit is open."
-    const val NONE_SAVED = "No saved sit."
+    const val ALREADY_OPEN = "A sweep is already open."
+    const val NONE_OPEN = "No sweep is open."
+    const val NONE_SAVED = "No saved sweep."
     const val UNKNOWN_ACTION = "Unknown action."
     const val UNKNOWN_FORMAT = "Unknown format."
-    const val SIT_FORMAT = "That format is for a sit."
+    const val SIT_FORMAT = "That format is for a sweep."
     const val NO_LOG_GPS = "No GPS-tagged radios in the log."
     const val SCREEN_STAYED = "The screen stayed open."
 

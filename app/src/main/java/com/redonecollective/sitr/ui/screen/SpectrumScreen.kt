@@ -31,6 +31,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +45,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import com.redonecollective.sitr.ui.SdrController
@@ -56,11 +58,14 @@ import com.redonecollective.sitr.ui.theme.BrandSky
 import com.redonecollective.sitr.ui.theme.SignalRed
 import java.util.Locale
 
-/** External SDR sweep, 24 MHz – 1.7 GHz. Receive-only. */
+/** External SDR sweep for the receiver picked in Settings. Receive-only. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SpectrumScreen(sdr: SdrController) {
+fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource) {
+    LaunchedEffect(receiver) { sdr.setReceiver(receiver) }
     val ui by sdr.ui.collectAsStateWithLifecycle()
+    val wide = ui.receiver == ReceiverSource.SDR_1M_6G
+    val rangeText = if (wide) "1 MHz \u2013 6 GHz" else "24 MHz \u2013 1.7 GHz"
     val driver = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             sdr.connect()
@@ -81,10 +86,10 @@ fun SpectrumScreen(sdr: SdrController) {
     ) {
         item {
             Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("External SDR · 24 MHz – 1.7 GHz", style = MaterialTheme.typography.titleLarge)
+                Text("External SDR · $rangeText", style = MaterialTheme.typography.titleLarge)
                 Text(
                     when {
-                        ui.connected -> "Connected · ${ui.tuner}" + if (ui.sweeping) " · sweep ${ui.sweeps + 1}" else ""
+                        ui.connected -> "Connected · ${ui.tuner}" + if (ui.sweeping) " · scan ${ui.sweeps + 1}" else ""
                         ui.connecting -> "Starting the receiver driver…"
                         else -> "Not connected"
                     },
@@ -95,18 +100,22 @@ fun SpectrumScreen(sdr: SdrController) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!ui.connected) {
                         Button(onClick = {
-                            sdr.noteConnecting()
-                            try {
-                                driver.launch(Intent(Intent.ACTION_VIEW).setData(Uri.parse(sdr.driverUri())))
-                            } catch (_: ActivityNotFoundException) {
-                                sdr.noteDriverMissing()
+                            if (wide) {
+                                sdr.connectHackRf()
+                            } else {
+                                sdr.noteConnecting()
+                                try {
+                                    driver.launch(Intent(Intent.ACTION_VIEW).setData(Uri.parse(sdr.driverUri())))
+                                } catch (_: ActivityNotFoundException) {
+                                    sdr.noteDriverMissing()
+                                }
                             }
                         }) { Text("Connect receiver") }
                     } else {
                         if (ui.sweeping) {
-                            Button(onClick = sdr::stop) { Text("Stop sweep") }
+                            Button(onClick = sdr::stop) { Text("Stop scan") }
                         } else {
-                            Button(onClick = sdr::start) { Text("Start sweep") }
+                            Button(onClick = sdr::start) { Text("Start scan") }
                         }
                         OutlinedButton(onClick = sdr::disconnect) { Text("Disconnect") }
                     }
@@ -174,7 +183,7 @@ fun SpectrumScreen(sdr: SdrController) {
                 if (ui.baselineSet) {
                     "Baseline set. Signals marked NEW or STRONGER were not in the baseline, or are 6 dB stronger here."
                 } else {
-                    "Optional: sweep outside or in the hallway, tap Use as baseline, then sweep the room."
+                    "Optional: scan outside or in the hallway, tap Use as baseline, then scan the room."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = muted,
@@ -186,12 +195,12 @@ fun SpectrumScreen(sdr: SdrController) {
                 style = MaterialTheme.typography.titleMedium,
             )
         }
-        val ranked = ui.detections.map { it to SdrSweep.classify(it) }.sortedByDescending { it.second.score }
+        val ranked = ui.detections.map { it to SdrSweep.classify(it, if (wide) null else SdrSweep.CRYSTAL_HZ) }.sortedByDescending { it.second.score }
         items(ranked, key = { it.first.hz }) { (d, v) -> DetectionRow(d, v) }
         item {
             Text(
                 "A listed channel or high-threat band is a lead to confirm, not an identification. " +
-                    "Most hits are legitimate devices. Signals that hop, burst or sit outside 24 MHz – 1.7 GHz " +
+                    "Most hits are legitimate devices. Signals that hop, burst or sweep outside $rangeText " +
                     "will not appear. Results do not constitute a full TSCM sweep.",
                 style = MaterialTheme.typography.bodySmall,
                 color = muted,
@@ -262,8 +271,8 @@ private fun DetectionRow(d: SdrSweep.Detection, v: SdrSweep.Verdict) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val tone = when {
         v.spur -> muted
-        v.band?.threat == TscmFrequencyPlan.Threat.EXTREME -> SignalRed
-        v.band?.threat == TscmFrequencyPlan.Threat.HIGH -> Amber
+        v.threat == TscmFrequencyPlan.Threat.EXTREME -> SignalRed
+        v.threat == TscmFrequencyPlan.Threat.HIGH -> Amber
         else -> BrandBlue
     }
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {

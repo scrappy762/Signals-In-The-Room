@@ -11,6 +11,31 @@ import kotlin.math.roundToLong
  * Pure Kotlin so it is unit-tested; the socket side lives in data/RtlTcpClient.
  */
 object SdrSweep {
+    /** Capture settings for one receiver type. */
+    data class Config(
+        val sampleRate: Int,
+        val fftSize: Int,
+        /** Each step keeps +/- this much of the capture; the filter roll-off at the edges is dropped. */
+        val keepHalfHz: Long,
+        /** Bins either side of centre dropped for the receiver's DC spike. */
+        val dcBins: Int,
+        /** HackRF sends signed 8-bit I/Q; rtl_tcp sends unsigned. */
+        val signedSamples: Boolean,
+        /** Receiver crystal whose multiples are spurs, or null. */
+        val spurHz: Long?,
+        /** Drop a weak mirror image of a strong signal across the centre (I/Q imbalance). */
+        val dropImages: Boolean,
+    ) {
+        val binHz: Double get() = sampleRate.toDouble() / fftSize
+        val stepHz: Long get() = 2 * keepHalfHz
+    }
+
+    /** 24 MHz - 1.7 GHz receiver through the Rtl-sdr driver app. */
+    val RTL = Config(2_400_000, 1024, 1_000_000L, 3, signedSamples = false, spurHz = 28_800_000L, dropImages = false)
+
+    /** 1 MHz - 6 GHz receiver over USB: 20 MS/s, 15 MHz filter, +/-7 MHz kept per step. */
+    val HACKRF = Config(20_000_000, 2048, 7_000_000L, 5, signedSamples = true, spurHz = null, dropImages = true)
+
     const val SAMPLE_RATE = 2_400_000
     const val FFT_SIZE = 1024
     const val BIN_HZ = SAMPLE_RATE.toDouble() / FFT_SIZE
@@ -25,7 +50,7 @@ object SdrSweep {
     const val CRYSTAL_HZ = 28_800_000L
 
     enum class Preset(val label: String) {
-        FULL("Full range · 24 MHz – 1.7 GHz"),
+        FULL("Full range of the receiver"),
         HOTTEST("Hottest bug segments only"),
         AUDIO("Greatest audio threat · 36 MHz – 1.5 GHz"),
         ;
@@ -45,35 +70,36 @@ object SdrSweep {
     }
 
     /** Centre frequencies covering [spans] in [STEP_HZ] steps. */
-    fun steps(spans: List<Pair<Long, Long>>): List<Long> {
+    fun steps(spans: List<Pair<Long, Long>>, cfg: Config = RTL): List<Long> {
         val out = ArrayList<Long>()
         for ((lo, hi) in spans) {
-            var c = lo + KEEP_HALF_HZ
-            while (c - KEEP_HALF_HZ < hi) {
+            var c = lo + cfg.keepHalfHz
+            while (c - cfg.keepHalfHz < hi) {
                 out += c
-                c += STEP_HZ
+                c += cfg.stepHz
             }
         }
         return out.distinct().sorted()
     }
 
-    fun binHz(centerHz: Long, bin: Int): Long = centerHz + ((bin - FFT_SIZE / 2) * BIN_HZ).roundToLong()
+    fun binHz(centerHz: Long, bin: Int, cfg: Config = RTL): Long =
+        centerHz + ((bin - cfg.fftSize / 2) * cfg.binHz).roundToLong()
 
     /** Bins kept from one capture: inside ±[KEEP_HALF_HZ] and away from the DC spike. */
-    fun keptBins(): IntRange {
-        val half = (KEEP_HALF_HZ / BIN_HZ).toInt()
-        return (FFT_SIZE / 2 - half) until (FFT_SIZE / 2 + half)
+    fun keptBins(cfg: Config = RTL): IntRange {
+        val half = (cfg.keepHalfHz / cfg.binHz).toInt()
+        return (cfg.fftSize / 2 - half) until (cfg.fftSize / 2 + half)
     }
 
-    fun isDc(bin: Int): Boolean = abs(bin - FFT_SIZE / 2) <= DC_BINS
+    fun isDc(bin: Int, cfg: Config = RTL): Boolean = abs(bin - cfg.fftSize / 2) <= cfg.dcBins
 
     data class Peak(val hz: Long, val db: Float, val floorDb: Float, val widthHz: Long) {
         val snrDb: Float get() = db - floorDb
     }
 
     /** Signals at least [snrDb] above this capture's median floor. */
-    fun peaks(centerHz: Long, spectrumDb: FloatArray, snrDb: Float): List<Peak> {
-        val kept = keptBins().filterNot { isDc(it) }
+    fun peaks(centerHz: Long, spectrumDb: FloatArray, snrDb: Float, cfg: Config = RTL): List<Peak> {
+        val kept = keptBins(cfg).filterNot { isDc(it, cfg) }
         if (kept.isEmpty()) return emptyList()
         val sorted = kept.map { spectrumDb[it] }.sorted()
         val floor = sorted[sorted.size / 2]
@@ -83,8 +109,8 @@ object SdrSweep {
         var best = -1
         fun close(end: Int) {
             if (best >= 0) {
-                val width = ((end - runStart + 1) * BIN_HZ).roundToLong()
-                out += Peak(binHz(centerHz, best), spectrumDb[best], floor, width)
+                val width = ((end - runStart + 1) * cfg.binHz).roundToLong()
+                out += Peak(binHz(centerHz, best, cfg), spectrumDb[best], floor, width)
             }
             runStart = -1
             best = -1
@@ -106,12 +132,18 @@ object SdrSweep {
             prev = bin
         }
         if (runStart >= 0) close(prev)
-        return out
+        if (!cfg.dropImages || out.size < 2) return out
+        // A weak copy mirrored across the centre of a much stronger signal is the receiver's own image.
+        val tol = (cfg.binHz * 2).roundToLong()
+        return out.filterNot { p ->
+            val mirror = 2 * centerHz - p.hz
+            out.any { o -> o !== p && abs(o.hz - mirror) <= tol && o.db - p.db >= 20f }
+        }
     }
 
-    fun isCrystalSpur(hz: Long, toleranceHz: Long = 10_000): Boolean {
-        val n = (hz.toDouble() / CRYSTAL_HZ).roundToLong()
-        return n >= 1 && abs(hz - n * CRYSTAL_HZ) <= toleranceHz
+    fun isCrystalSpur(hz: Long, toleranceHz: Long = 10_000, crystalHz: Long = CRYSTAL_HZ): Boolean {
+        val n = (hz.toDouble() / crystalHz).roundToLong()
+        return n >= 1 && abs(hz - n * crystalHz) <= toleranceHz
     }
 
     enum class Versus { NONE, NEW, STRONGER, SAME }
@@ -170,6 +202,10 @@ object SdrSweep {
 
     data class Verdict(
         val band: TscmFrequencyPlan.Band?,
+        /** Red One additions that match (cellular uplink, DECT, 1.2/5.8 GHz video, GPS). */
+        val additions: List<TscmFrequencyPlan.Band> = emptyList(),
+        /** Wide energy on a GPS band: possible jammer. */
+        val jammer: Boolean = false,
         val listed: List<TscmFrequencyPlan.Channel>,
         val harmonics: List<Pair<TscmFrequencyPlan.Harmonic, Long>>,
         val innocent: List<TscmFrequencyPlan.InnocentSource>,
@@ -177,39 +213,61 @@ object SdrSweep {
         val spur: Boolean,
         val score: Int,
     ) {
+        /** Highest threat from the guide band or a Red One addition. */
+        val threat: TscmFrequencyPlan.Threat?
+            get() = (listOfNotNull(band?.threat) + additions.filter { it.kind != TscmFrequencyPlan.Kind.GNSS }.map { it.threat })
+                .minByOrNull { it.ordinal }
+
+        /** Band name for lists: the guide's, else the first addition's. */
+        val bandName: String get() = band?.name ?: additions.firstOrNull()?.name.orEmpty()
+
         /** One line for the list and the CSV. */
         fun notes(): String = buildList {
             band?.let { add("${it.name} · ${it.threat.name.lowercase().replaceFirstChar { c -> c.uppercase() }} threat") }
+            if (jammer) add("wide energy on a GPS band: possible GPS jammer (Red One list)")
+            additions.filter { it.kind != TscmFrequencyPlan.Kind.GNSS }.forEach { a ->
+                add("${a.name}: ${a.expect.lowercase()} (Red One list)")
+            }
             if (hottest) add("hottest bug segment")
             listed.firstOrNull()?.let { c ->
                 add("listed channel " + String.format(Locale.US, "%.4f MHz", c.hz / 1_000_000.0) + if (c.label.isNotBlank()) " (${c.label})" else "")
             }
             harmonics.firstOrNull()?.let { (h, n) -> add("${ordinal(n)} harmonic of ${h.name}: ${h.meaning.lowercase()}") }
             if (spur) add("probably this receiver's own 28.8 MHz crystal spur")
-            innocent.firstOrNull()?.let { add("likely innocent: ${it.source}") }
+            innocent.firstOrNull()?.let {
+                add("likely innocent: ${it.source}" + if (it.from == TscmFrequencyPlan.Source.RED_ONE) " (Red One list)" else "")
+            }
         }.joinToString(" · ")
     }
 
-    fun classify(d: Detection): Verdict {
+    fun classify(d: Detection, spurHz: Long? = CRYSTAL_HZ): Verdict {
         val plan = TscmFrequencyPlan
         val band = plan.bandAt(d.hz)
         val listed = plan.channelsNear(d.hz)
         val harmonics = plan.harmonicsOf(d.hz)
         val innocent = plan.innocentAt(d.hz)
         val hottest = plan.isHottest(d.hz)
-        val spur = isCrystalSpur(d.hz)
-        var score = when (band?.threat) {
+        val spur = spurHz != null && isCrystalSpur(d.hz, crystalHz = spurHz)
+        val additions = plan.additionsAt(d.hz)
+        val uplink = additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK }
+        val jammer = additions.any { it.kind == TscmFrequencyPlan.Kind.GNSS } && d.widthHz >= 1_000_000L
+        val threat = (listOfNotNull(band?.threat) + additions.filter { it.kind != TscmFrequencyPlan.Kind.GNSS }.map { it.threat })
+            .minByOrNull { it.ordinal }
+        var score = when (threat) {
             TscmFrequencyPlan.Threat.EXTREME -> 40
             TscmFrequencyPlan.Threat.HIGH -> 30
             TscmFrequencyPlan.Threat.MODERATE -> 15
             TscmFrequencyPlan.Threat.LOW, null -> 5
         }
+        if (uplink) score += 10
+        if (jammer) score += 30
         if (hottest) score += 15
         if (listed.isNotEmpty()) score += 20
         if (listed.any { it.note == TscmFrequencyPlan.ChannelNote.HOSTILE }) score += 10
         if (harmonics.isNotEmpty()) score += 10
         score += min(d.snrDb.toInt().coerceAtLeast(0), 30)
-        if (innocent.isNotEmpty()) score -= 20
+        // A cellular uplink burst is a lead even where towers also make innocent signals.
+        if (innocent.isNotEmpty() && !uplink && !jammer) score -= 20
         if (spur) score -= 50
         score += when (d.versus) {
             Versus.NEW -> 25
@@ -217,7 +275,7 @@ object SdrSweep {
             Versus.SAME -> -10
             Versus.NONE -> 0
         }
-        return Verdict(band, listed, harmonics, innocent, hottest, spur, score)
+        return Verdict(band, additions, jammer, listed, harmonics, innocent, hottest, spur, score)
     }
 
     private fun ordinal(n: Long): String = when {
@@ -238,33 +296,47 @@ object SdrSweep {
         presetLabel: String,
         sweeps: Int,
         maxPriority: Int = 8,
+        receiverLabel: String = "External SDR, 24 MHz \u2013 1.7 GHz",
+        spurHz: Long? = CRYSTAL_HZ,
+        rangeLabel: String = "24 MHz \u2013 1.7 GHz",
     ): String? {
         if (detections.isEmpty()) return null
-        val rows = detections.map { it to classify(it) }
+        val rows = detections.map { it to classify(it, spurHz) }
         val spurs = rows.count { it.second.spur }
         val real = rows.filterNot { it.second.spur }
         val hot = real.count {
-            it.second.band?.threat == TscmFrequencyPlan.Threat.EXTREME || it.second.band?.threat == TscmFrequencyPlan.Threat.HIGH
+            it.second.threat == TscmFrequencyPlan.Threat.EXTREME || it.second.threat == TscmFrequencyPlan.Threat.HIGH
         }
         val listed = real.count { it.second.listed.isNotEmpty() }
-        val innocent = real.filter { it.second.innocent.isNotEmpty() && it.second.listed.isEmpty() }
+        val innocent = real.filter {
+            it.second.innocent.isNotEmpty() && it.second.listed.isEmpty() &&
+                it.second.additions.none { a -> a.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } && !it.second.jammer
+        }
         val newCount = real.count { it.first.versus == Versus.NEW }
         val stronger = real.count { it.first.versus == Versus.STRONGER }
         val priority = real
-            .filter { it.second.innocent.isEmpty() || it.second.listed.isNotEmpty() || it.first.versus == Versus.NEW }
+            .filter { it.second.innocent.isEmpty() || it.second.listed.isNotEmpty() || it.first.versus == Versus.NEW || it.second.additions.isNotEmpty() }
             .filter { it.second.score >= 40 }
             .sortedByDescending { it.second.score }
             .take(maxPriority)
         return buildString {
             appendLine(
-                "External SDR, 24 MHz \u2013 1.7 GHz \u00b7 $presetLabel \u00b7 " +
-                    "$sweeps sweep${if (sweeps == 1) "" else "s"} \u00b7 baseline ${if (baselineSet) "used" else "not used"}.",
+                "$receiverLabel \u00b7 $presetLabel \u00b7 " +
+                    "$sweeps scan${if (sweeps == 1) "" else "s"} \u00b7 baseline ${if (baselineSet) "used" else "not used"}.",
             )
             appendLine(
                 "${real.size} signal${if (real.size == 1) "" else "s"} above the noise floor: " +
                     "$hot in high or extreme threat bands, $listed on channels from the TSCM frequency list, " +
                     "${innocent.size} matching likely innocent services. $spurs receiver spur${if (spurs == 1) "" else "s"} filtered.",
             )
+            val uplinks = real.count { r -> r.second.additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } }
+            val jammers = real.count { it.second.jammer }
+            if (uplinks > 0) appendLine(
+                "$uplinks on cellular uplink frequencies (phones and cellular bugs or trackers transmit there; " +
+                    "check whether phones in the room were in use).",
+            )
+            if (jammers > 0) appendLine("$jammers wide signal${if (jammers == 1) "" else "s"} on a GPS band: possible GPS jammer.")
+            appendLine("Matches use the TSCM frequency guide plus the Red One list of modern bands.")
             if (baselineSet) appendLine("Against the baseline: $newCount new, $stronger at least 6 dB stronger in the room.")
             appendLine()
             if (priority.isEmpty()) {
@@ -290,15 +362,15 @@ object SdrSweep {
             append(
                 "A listed channel or high-threat band is a lead to confirm with a spectrum analyzer and a " +
                     "physical search, not an identification. Hopping, burst and digital transmitters, and " +
-                    "anything outside 24 MHz \u2013 1.7 GHz, may not appear.",
+                    "anything outside $rangeLabel, may not appear.",
             )
         }
     }
 
     /** CSV for the collector service. One row per signal, highest priority first. */
-    fun csv(detections: List<Detection>, baselineSet: Boolean): String = buildString {
+    fun csv(detections: List<Detection>, baselineSet: Boolean, spurHz: Long? = CRYSTAL_HZ): String = buildString {
         appendLine("frequency_mhz,peak_db,floor_db,snr_db,width_khz,hits,first_seen,last_seen,baseline,priority,band,threat,notes")
-        val rows = detections.map { it to classify(it) }.sortedByDescending { it.second.score }
+        val rows = detections.map { it to classify(it, spurHz) }.sortedByDescending { it.second.score }
         for ((d, v) in rows) {
             val cells = listOf(
                 d.mhz,
@@ -311,8 +383,8 @@ object SdrSweep {
                 d.lastSeen.toString(),
                 if (baselineSet) d.versus.name.lowercase() else "",
                 v.score.toString(),
-                v.band?.name.orEmpty(),
-                v.band?.threat?.name?.lowercase().orEmpty(),
+                v.bandName,
+                v.threat?.name?.lowercase().orEmpty(),
                 v.notes(),
             )
             appendLine(cells.joinToString(",") { cell ->

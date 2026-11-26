@@ -117,4 +117,66 @@ class SdrSweepTest {
         assertFalse(text.contains("288.0000 MHz"))
         assertEquals(null, SdrSweep.reportSummary(emptyList(), false, "Full range", 0))
     }
+
+    @Test
+    fun wideReceiverConfigSignedSamplesAndImages() {
+        val c = SdrSweep.HACKRF
+        // Signed 8-bit I/Q: a tone lands in the right bin.
+        val n = c.fftSize
+        val iq = ByteArray(n * 2)
+        val offset = 2_000_000.0
+        for (k in 0 until n) {
+            val ph = 2 * PI * offset * k / c.sampleRate
+            iq[2 * k] = (64 * cos(ph)).roundToInt().toByte()
+            iq[2 * k + 1] = (64 * sin(ph)).roundToInt().toByte()
+        }
+        val fft = Fft(n)
+        val acc = DoubleArray(n)
+        fft.accumulate(iq, 0, acc, signed = true)
+        val db = fft.toDb(acc, 1)
+        val peak = db.indices.maxByOrNull { db[it] }!!
+        assertTrue(abs(SdrSweep.binHz(2_400_000_000L, peak, c) - 2_402_000_000L) <= c.binHz * 1.5)
+        // Steps cover 1 MHz - 6 GHz in 14 MHz slices.
+        val steps = SdrSweep.steps(SdrSweep.Preset.FULL.spans(TscmFrequencyPlan.Sdr.RANGE_1M_6G), c)
+        assertTrue(steps.size in 420..440)
+        // A 30 dB weaker mirror across the centre is dropped as an image.
+        val spec = FloatArray(n) { -90f }
+        val bin = n / 2 + 300
+        val mirror = n / 2 - 300
+        spec[bin] = -30f
+        spec[mirror] = -60f
+        val peaks = SdrSweep.peaks(2_400_000_000L, spec, 10f, c)
+        assertEquals(1, peaks.size)
+        assertTrue(peaks[0].hz > 2_400_000_000L)
+        // No crystal-spur filtering for this receiver.
+        val d = SdrSweep.Detection(SdrSweep.CRYSTAL_HZ * 10, -50f, -80f, 0, 0, 1, 1_000)
+        assertFalse(SdrSweep.classify(d, null).spur)
+    }
+
+    @Test
+    fun redOneAdditionsScoreModernBands() {
+        // 850 MHz cellular uplink: a lead even though the guide calls 800-900 MHz innocent cellular.
+        val uplink = SdrSweep.classify(SdrSweep.Detection(836_500_000L, -45f, -85f, 0, 0, 2, 200_000))
+        assertTrue(uplink.additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK })
+        assertEquals(TscmFrequencyPlan.Threat.HIGH, uplink.threat)
+        assertTrue(uplink.notes().contains("Red One list"))
+        // The downlink half of the same band stays innocent.
+        val downlink = SdrSweep.classify(SdrSweep.Detection(881_500_000L, -45f, -85f, 0, 0, 2, 200_000))
+        assertTrue(downlink.additions.isEmpty())
+        assertTrue(uplink.score > downlink.score)
+        // 5.8 GHz video: no guide band, extreme from the additions.
+        val video = SdrSweep.classify(SdrSweep.Detection(5_800_000_000L, -40f, -80f, 0, 0, 1, 6_000_000), null)
+        assertEquals(null, video.band)
+        assertEquals(TscmFrequencyPlan.Threat.EXTREME, video.threat)
+        assertEquals("5.8 GHz analog video", video.bandName)
+        // Narrow GPS L1 is satellites; wide energy is a possible jammer.
+        val narrow = SdrSweep.classify(SdrSweep.Detection(1_575_420_000L, -70f, -80f, 0, 0, 1, 5_000))
+        val wide = SdrSweep.classify(SdrSweep.Detection(1_575_420_000L, -50f, -80f, 0, 0, 1, 4_000_000))
+        assertFalse(narrow.jammer)
+        assertTrue(wide.jammer)
+        assertTrue(wide.score > narrow.score)
+        // A Qi charger at 140 kHz is marked innocent from the Red One list.
+        val qi = SdrSweep.classify(SdrSweep.Detection(140_000L, -40f, -80f, 0, 0, 1, 2_000), null)
+        assertTrue(qi.innocent.any { it.from == TscmFrequencyPlan.Source.RED_ONE })
+    }
 }

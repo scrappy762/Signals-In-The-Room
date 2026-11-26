@@ -60,25 +60,25 @@ object SitDiffPrompt {
             keys.mapNotNull { byKey[it] }.filter(pred).map { "$where  ${line(it)}" }
 
         val extraRows =
-            exclusive(onlyThis, "Only in this sit", { it.extraAttention }) +
-                exclusive(onlySecond, "Only in second sit", { it.extraAttention })
+            exclusive(onlyThis, "Only in this sweep", { it.extraAttention }) +
+                exclusive(onlySecond, "Only in second sweep", { it.extraAttention })
         val namedRows =
-            exclusive(onlyThis, "Only in this sit", { it.named }) +
-                exclusive(onlySecond, "Only in second sit", { it.named })
+            exclusive(onlyThis, "Only in this sweep", { it.named }) +
+                exclusive(onlySecond, "Only in second sweep", { it.named })
 
         val body = buildString {
             append(SitrDisclaimer.experimentalMarkdown())
             appendLine()
             appendLine("You are a field RF analyst for the operator who compared two sweep sessions. The tool is a stock-Android, receive-only Wi-Fi access-point + BLE-advertiser listener.")
             appendLine()
-            appendLine("The **onboard Compare** (verbatim below) already split presence: only in this sit, only in the second, in both. **Do not rewrite that report. Do not reprint those lists.** Your job is an addendum the phone cannot write: what kind of change this is, and how much of it is real.")
+            appendLine("The **onboard Compare** (verbatim below) already split presence: only in this sweep, only in the second, in both. **Do not rewrite that report. Do not reprint those lists.** Your job is an addendum the phone cannot write: what kind of change this is, and how much of it is real.")
             appendLine()
             appendLine("Constraints you must respect:")
             appendLine("- Hear-only. Kind + MAC. BLE rotation is a new row and will not stitch.")
             appendLine("- Wi-Fi rows are access points only. Associated clients are invisible.")
             appendLine("- Extra attention / signature matches are hypotheses, not identity, not a person or vehicle.")
             appendLine("- GPS stamps (if present) are this phone at hear-time, not the other radio.")
-            appendLine("- Last 15 minutes vs a named sit is not the same net (RAM about 400 vs sit ${Sit.RADIO_CAP}). Missing BLE on the RAM side can be eviction, not gone.")
+            appendLine("- Last 15 minutes vs a named sweep is not the same net (RAM about 400 vs sweep ${Sweep.RADIO_CAP}). Missing BLE on the RAM side can be eviction, not gone.")
             appendLine("- Presence is not co-travel. Do not invent a tail, a follower, or a camera location.")
             appendLine("- A radio marked mine was claimed by the operator. Do not treat it as an unexplained follower.")
             appendLine("- A flood note is a burst of new addresses, not a follower.")
@@ -94,7 +94,7 @@ object SitDiffPrompt {
             appendLine("2. **What the onboard compare already established** — 3–5 sentences. Window names, counts, Extra attention exclusives, Observer notes if any, Marked mine if any, Flood if any. Do not reprint inventories.")
             appendLine("3. **What the numbers add** — Overlap (both/union as a percent), Wi-Fi vs BLE in each bucket, how much exclusive BLE is RAND. Say whether this looks like fixtures, a different stall/hour, or a cap artifact. Confidence. Use the working table; do not invent rates.")
             appendLine("4. **Exclusive Extra attention and Named radios** — Full identifiers from the working table (complete MAC, name, signatures, which window). Pattern match, not identity. If none, say none.")
-            appendLine("5. **What another sit or Hunt would shrink** — Concrete in-app next steps only (a third sit at the same stall, Hunt on one exclusive Extra attention row, Filters). No safety advice. No “call the police.”")
+            appendLine("5. **What another sweep or Hunt would shrink** — Concrete in-app next steps only (a third sweep at the same stall, Hunt on one exclusive Extra attention row, Filters). No safety advice. No “call the police.”")
             appendLine()
             appendLine("**Takeaway (required, last line).** One sentence starting with `Takeaway:` that adds *one number the onboard takeaway does not already say* (overlap percent, exclusive Extra attention count, or RAND fraction of exclusive BLE). Not a moral. Not a threat level.")
             appendLine()
@@ -106,14 +106,14 @@ object SitDiffPrompt {
             appendLine()
             appendLine("## Working data (for the addendum — do not copy rosters into the answer)")
             appendLine()
-            appendLine("This sit: ${thisSit.name} (${thisSit.radios.size} radios${if (thisSit.ram) ", RAM ~400" else ", named sit up to ${Sit.RADIO_CAP}"})")
-            appendLine("Second sit: ${second.name} (${second.radios.size} radios${if (second.ram) ", RAM ~400" else ", named sit up to ${Sit.RADIO_CAP}"})")
-            appendLine("Only in this sit: ${onlyThis.size}  Only in second: ${onlySecond.size}  In both: ${both.size}  Union: ${union.size}  Overlap: $overlapPct%")
-            appendLine("Only in this sit by radio: Wi-Fi ${onlyThisB.first}  BLE ${onlyThisB.second}  RAND BLE ${onlyThisB.third}")
-            appendLine("Only in second sit by radio: Wi-Fi ${onlySecondB.first}  BLE ${onlySecondB.second}  RAND BLE ${onlySecondB.third}")
+            appendLine("This sweep: ${thisSit.name} (${thisSit.radios.size} radios${if (thisSit.ram) ", RAM ~400" else ", named sit up to ${Sit.RADIO_CAP}"})")
+            appendLine("Second sweep: ${second.name} (${second.radios.size} radios${if (second.ram) ", RAM ~400" else ", named sit up to ${Sit.RADIO_CAP}"})")
+            appendLine("Only in this sweep: ${onlyThis.size}  Only in second: ${onlySecond.size}  In both: ${both.size}  Union: ${union.size}  Overlap: $overlapPct%")
+            appendLine("Only in this sweep by radio: Wi-Fi ${onlyThisB.first}  BLE ${onlyThisB.second}  RAND BLE ${onlyThisB.third}")
+            appendLine("Only in second sweep by radio: Wi-Fi ${onlySecondB.first}  BLE ${onlySecondB.second}  RAND BLE ${onlySecondB.third}")
             appendLine("In both by radio: Wi-Fi ${bothB.first}  BLE ${bothB.second}  RAND BLE ${bothB.third}")
             if (thisSit.ram || second.ram) {
-                appendLine("Cap note: last 15 minutes is Live RAM (about 400). A named sit keeps up to ${Sit.RADIO_CAP}. Counts are not the same net.")
+                appendLine("Cap note: last 15 minutes is Live RAM (about 400). A named sweep keeps up to ${Sweep.RADIO_CAP}. Counts are not the same net.")
             }
             appendLine()
             appendLine("Exclusive Extra attention:")
@@ -134,8 +134,8 @@ object SitDiffPrompt {
             if (observed.isEmpty()) appendLine("- None.")
             else observed.forEach { (r, note) ->
                 val where = when {
-                    r.key in onlyThis -> "Only in this sit"
-                    r.key in onlySecond -> "Only in second sit"
+                    r.key in onlyThis -> "Only in this sweep"
+                    r.key in onlySecond -> "Only in second sweep"
                     else -> "In both"
                 }
                 appendLine("- $where  ${line(r)}")

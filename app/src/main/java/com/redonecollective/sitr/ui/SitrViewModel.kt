@@ -1135,6 +1135,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setReceiver(receiver: ReceiverSource) {
         updateSettings { it.copy(receiver = receiver) }
+        sdr.setReceiver(receiver)
     }
 
     /** Header switch: back to the mode screen. An open session keeps recording. */
@@ -1143,7 +1144,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Optional Static Sweep baseline: a session named Baseline, recorded outside or in the hallway. */
-    fun startBaseline() = startSit("$BASELINE_PREFIX · ${Sit.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())}")
+    fun startBaseline() = startSit("$BASELINE_PREFIX · ${Sweep.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())}")
 
     fun startRoomSweep() = startSit(defaultSitName())
 
@@ -2215,6 +2216,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSit(name: String) {
+        sdr.newSession()
         viewModelScope.launch {
             app.startNamedSit(name)
             publishSitNotice()
@@ -2328,7 +2330,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun compareSubject(doc: DebriefDoc): String =
-        if (doc.windowLine.isNotBlank()) "Signals in the Room sit compare — ${doc.windowLine}"
+        if (doc.windowLine.isNotBlank()) "Signals in the Room sweep compare — ${doc.windowLine}"
         else LanguageText.text("ui.fieldwatch.sit.compare")
 
     fun startSitCompareAiExport() {
@@ -2493,7 +2495,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun publishSitNotice() {
         val notice = app.sits.ui.value.notice ?: return
-        _export.value = ExportUi(noticeTitle = "Sits", noticeMessage = notice)
+        _export.value = ExportUi(noticeTitle = "Sweeps", noticeMessage = notice)
         app.sits.consumeNotice()
     }
 
@@ -4344,8 +4346,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
                 }
-                sdr.csvText()?.let { text ->
-                    val f = File(dataDir, "TSCM-Sweep-sdr-$stamp.csv")
+                for ((tag, text) in sdr.csvFiles()) {
+                    val f = File(dataDir, "TSCM-Sweep-sdr-$tag-$stamp.csv")
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
                 }
@@ -4537,9 +4539,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Adds the external SDR summary as the report's last section when a sweep has results. */
     private fun withSdrSection(doc: DebriefDoc): DebriefDoc {
-        val body = sdr.reportSummary() ?: return doc
-        val next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
-        return doc.copy(sections = doc.sections + DebriefSection(next.toString(), "RF spectrum sweep", body))
+        val parts = sdr.reportSections()
+        if (parts.isEmpty()) return doc
+        var next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
+        val added = parts.map { (title, body) -> DebriefSection((next++).toString(), title, body) }
+        return doc.copy(sections = doc.sections + added)
     }
 
     fun startAiExport() {

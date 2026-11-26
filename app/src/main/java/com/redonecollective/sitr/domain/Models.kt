@@ -74,7 +74,7 @@ enum class ReceiverSource {
     fun detail(): String = when (this) {
         PHONE -> "This phone's own radios. Lists Wi-Fi access points and Bluetooth devices by name and maker."
         SDR_24M_1_7G -> "USB receiver covering 24 MHz to 1.7 GHz: VHF/UHF bugs, body wires, 433/915 MHz devices, L-band video. Needs the free Rtl-sdr driver app. Phone Wi-Fi/Bluetooth keeps scanning too."
-        SDR_1M_6G -> "USB receiver covering 1 MHz to 6 GHz: HF through 2.4 and 5.8 GHz video, plus everything in between."
+        SDR_1M_6G -> "USB receiver covering 1 MHz to 6 GHz: HF through 2.4 and 5.8 GHz video, plus everything in between. Plugs straight into USB, no driver app. Use a powered USB-C OTG hub: it draws about 500 mA."
     }
 
     /** Settings list summary. */
@@ -84,8 +84,8 @@ enum class ReceiverSource {
         SDR_1M_6G -> "SDR 1 MHz\u20136 GHz"
     }
 
-    /** Scans in this build. The 1 MHz – 6 GHz receiver is still to come. */
-    val available: Boolean get() = this != SDR_1M_6G
+    /** Scans in this build. */
+    val available: Boolean get() = true
 
     /** Tuning range for the frequency plan, or null for the phone. */
     fun range(): TscmFrequencyPlan.Sdr? = when (this) {

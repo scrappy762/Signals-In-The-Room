@@ -281,7 +281,7 @@ class PairingFloodTest {
         val carried = flood.notice.value!!
         assertFalse(carried.showDialog)
         assertTrue(carried.duringSit)
-        assertTrue(carried.body().contains("for the rest of this sit"))
+        assertTrue(carried.body().contains("for the rest of this sweep"))
         flood.tick(1_000L + PairingFlood.HOLD_MS + 1_000L + PairingFlood.WINDOW_MS + 1)
         flood.setSitOpen(false)
         repeat(10) { flood.consider(proximity(200 + it), 1_000L + PairingFlood.HOLD_MS + 20_000L) }
@@ -570,7 +570,7 @@ class PairingFloodTest {
         val first = flood.notice.value!!
         assertTrue(first.showDialog)
         assertTrue(first.duringSit)
-        assertTrue(first.body().contains("for the rest of this sit"))
+        assertTrue(first.body().contains("for the rest of this sweep"))
         flood.dismiss()
         assertFalse(flood.notice.value!!.showDialog)
         flood.tick(1_000L + PairingFlood.WINDOW_MS + 1)

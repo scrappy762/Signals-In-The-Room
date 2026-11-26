@@ -26,13 +26,18 @@ class Fft(val size: Int) {
      * Adds the power spectrum of one frame of unsigned 8-bit interleaved I/Q (rtl_tcp format)
      * into [acc], already shifted so index size/2 is the tuned centre. Linear power units.
      */
-    fun accumulate(iq: ByteArray, offset: Int, acc: DoubleArray) {
+    fun accumulate(iq: ByteArray, offset: Int, acc: DoubleArray, signed: Boolean = false) {
         require(acc.size == size)
         for (i in 0 until size) {
             val j = bitRev[i]
             val p = offset + 2 * i
-            re[j] = ((iq[p].toInt() and 0xFF) - 127.5f) / 127.5f * window[i]
-            im[j] = ((iq[p + 1].toInt() and 0xFF) - 127.5f) / 127.5f * window[i]
+            if (signed) {
+                re[j] = iq[p] / 128f * window[i]
+                im[j] = iq[p + 1] / 128f * window[i]
+            } else {
+                re[j] = ((iq[p].toInt() and 0xFF) - 127.5f) / 127.5f * window[i]
+                im[j] = ((iq[p + 1].toInt() and 0xFF) - 127.5f) / 127.5f * window[i]
+            }
         }
         var len = 2
         while (len <= size) {
