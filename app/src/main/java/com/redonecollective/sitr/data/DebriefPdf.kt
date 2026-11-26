@@ -26,6 +26,8 @@ import androidx.compose.ui.graphics.vector.toPath
 import com.redonecollective.sitr.domain.DebriefDoc
 import com.redonecollective.sitr.domain.RfRow
 import com.redonecollective.sitr.domain.RfReport
+import com.redonecollective.sitr.domain.NetReport
+import com.redonecollective.sitr.domain.NetRow
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.domain.FlockApproach
 import com.redonecollective.sitr.domain.FlockCamera
@@ -216,6 +218,14 @@ object DebriefPdf {
                 val skip = (if (section.body.isNotBlank()) textLines(section.body) else 0) +
                     (if (section.after.isNotBlank()) textLines(section.after) else 0)
                 advance(skip)
+                continue
+            }
+            val net = section.net
+            if (net != null) {
+                out += sectionHead(section.number, section.title, section.alert)
+                netBlocks(net).forEach { out += it }
+                advance(textLines(section.body))
+                out += spacer(8f)
                 continue
             }
             val rf = section.rf
@@ -539,6 +549,80 @@ object DebriefPdf {
         }
         out += textBlock(layout(rf.limits, CONTENT_W, 8.5f, muted = true))
         return out
+    }
+
+    /** Network Check: summary rows, then one row per device, camera-like first, then the limits. */
+    private fun netBlocks(net: NetReport): List<Block> {
+        val out = ArrayList<Block>()
+        net.facts.forEachIndexed { i, (k, v) -> out += metaRow(k, v, zebra = i % 2 == 0) }
+        out += spacer(8f)
+        out += rfLabelBlock(if (net.rows.isEmpty()) "DEVICES ON THE NETWORK \u2014 NONE ANSWERED" else "DEVICES ON THE NETWORK")
+        if (net.rows.isNotEmpty()) {
+            out += netTableRow(null, zebra = false)
+            net.rows.forEachIndexed { i, row -> out += netTableRow(row, zebra = i % 2 == 1) }
+        }
+        out += spacer(8f)
+        out += textBlock(layout(net.limits, CONTENT_W, 8.5f, muted = true))
+        return out
+    }
+
+    /** Column x offsets and widths within the content width: address, device, services, why. */
+    private val netCols = floatArrayOf(0f, 86f, 250f, 340f)
+
+    private fun netTableRow(row: NetRow?, zebra: Boolean): Block {
+        if (row == null) {
+            val h = 16f
+            return Block(h, keepWithNext = true) { canvas, y ->
+                val rule = Paint().apply { color = RULE; strokeWidth = 0.8f }
+                canvas.drawLine(MARGIN, y + h, PAGE_W - MARGIN, y + h, rule)
+                val p = Paint().apply {
+                    color = MUTED
+                    textSize = 7.5f
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    isAntiAlias = true
+                    letterSpacing = 0.05f
+                }
+                val base = y + 11.5f
+                canvas.drawText("ADDRESS", MARGIN + netCols[0], base, p)
+                canvas.drawText("DEVICE", MARGIN + netCols[1], base, p)
+                canvas.drawText("SERVICES", MARGIN + netCols[2], base, p)
+                canvas.drawText("WHY FLAGGED", MARGIN + netCols[3], base, p)
+            }
+        }
+        val nameW = (netCols[2] - netCols[1] - 8f).toInt()
+        val servW = (netCols[3] - netCols[2] - 8f).toInt()
+        val whyW = (CONTENT_W - netCols[3]).toInt()
+        val name = layout(row.name, nameW, 8.5f, muted = false, bold = row.flagged)
+        val serv = layout(row.services, servW, 8.5f, muted = true)
+        val why = layout(row.why, whyW, 8.5f, muted = !row.flagged)
+        val h = maxOf(16f, maxOf(name.height, serv.height, why.height).toFloat() + 6f)
+        return Block(h) { canvas, y ->
+            if (zebra) {
+                val fill = Paint().apply { color = META_RULE; style = Paint.Style.FILL }
+                canvas.drawRect(MARGIN - 4f, y, PAGE_W - MARGIN + 4f, y + h, fill)
+            }
+            val ip = Paint().apply {
+                color = INK
+                textSize = 8.5f
+                typeface = Typeface.MONOSPACE
+                isAntiAlias = true
+            }
+            canvas.drawText(row.ip, MARGIN + netCols[0], y + 11f, ip)
+            if (row.flagged) {
+                val mark = Paint().apply { color = SIGNAL_RED_PDF; style = Paint.Style.FILL; isAntiAlias = true }
+                val cx = MARGIN + netCols[0] + ip.measureText(row.ip) + 7f
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, y + 4f); lineTo(cx + 4f, y + 10f); lineTo(cx - 4f, y + 10f); close()
+                }
+                canvas.drawPath(path, mark)
+            }
+            for ((x, sl) in listOf(netCols[1] to name, netCols[2] to serv, netCols[3] to why)) {
+                canvas.save()
+                canvas.translate(MARGIN + x, y + 3f)
+                sl.draw(canvas)
+                canvas.restore()
+            }
+        }
     }
 
     private fun rfLabelBlock(text: String) = Block(16f, keepWithNext = true) { canvas, y ->

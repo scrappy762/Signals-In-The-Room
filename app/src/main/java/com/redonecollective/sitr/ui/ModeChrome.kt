@@ -274,7 +274,14 @@ fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit)
                 }
             }
         }
-        if (selected != ReceiverSource.PHONE) {
+        if (selected == ReceiverSource.NETWORK) {
+            Text(
+                "Join the site's Wi-Fi network, then open Network Check from the header.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        if (selected.isSdr) {
             Text(
                 "Plug the receiver in with a USB-C OTG adapter, then open Spectrum from the header.",
                 style = MaterialTheme.typography.bodySmall,

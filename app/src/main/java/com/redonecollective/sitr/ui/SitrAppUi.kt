@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.Row
 import com.redonecollective.sitr.ui.screen.SpectrumScreen
 import com.redonecollective.sitr.domain.ReceiverSource
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Lan
+import com.redonecollective.sitr.ui.screen.NetworkCheckScreen
 import com.redonecollective.sitr.domain.OperatingMode
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.foundation.layout.RowScope
@@ -733,7 +735,16 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                         }
                     },
                     actions = {
-                        if (state.settings.receiver != ReceiverSource.PHONE) {
+                        if (state.settings.receiver == ReceiverSource.NETWORK) {
+                            IconButton(onClick = { nav.navigate("net") { launchSingleTop = true } }) {
+                                Icon(
+                                    Icons.Outlined.Lan,
+                                    "Network Check, devices on joined Wi-Fi",
+                                    tint = if (route == "net") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
+                        if (state.settings.receiver.isSdr) {
                             IconButton(onClick = { nav.navigate("sdr") { launchSingleTop = true } }) {
                                 Icon(
                                     Icons.Outlined.GraphicEq,
@@ -956,6 +967,13 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             }
             composable("filters") { FiltersScreen(state, vm) }
             composable("sdr") { SpectrumScreen(vm.sdr, state.settings.receiver) }
+            composable("net") {
+                NetworkCheckScreen(
+                    net = vm.net,
+                    acknowledged = state.settings.networkCheckAck,
+                    onAcknowledge = vm::acknowledgeNetworkCheck,
+                )
+            }
             composable("reports") {
                 ReportsScreen(
                     state = state,

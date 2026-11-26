@@ -1098,6 +1098,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     /** External 24 MHz – 1.7 GHz receiver sweep. */
     val sdr = SdrController(viewModelScope, app)
+    val net = NetworkCheckController(viewModelScope, app)
 
     private val _mode = MutableStateFlow<OperatingMode?>(null)
 
@@ -1136,6 +1137,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun setReceiver(receiver: ReceiverSource) {
         updateSettings { it.copy(receiver = receiver) }
         sdr.setReceiver(receiver)
+    }
+
+    /** The operator read the Network Check notice; it is not shown again. */
+    fun acknowledgeNetworkCheck() {
+        updateSettings { it.copy(networkCheckAck = true) }
     }
 
     /** Header switch: back to the mode screen. An open session keeps recording. */
@@ -2217,6 +2223,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startSit(name: String) {
         sdr.newSession()
+        net.newSession()
         viewModelScope.launch {
             app.startNamedSit(name)
             publishSitNotice()
@@ -4351,6 +4358,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
                 }
+                net.csv()?.let { text ->
+                    val f = File(dataDir, "TSCM-Sweep-network-$stamp.csv")
+                    withContext(Dispatchers.IO) { f.writeText(text) }
+                    files += f
+                }
                 val uris = ArrayList<Uri>(files.map { FileProvider.getUriForFile(app, "${app.packageName}.files", it) })
                 Intent(Intent.ACTION_SEND_MULTIPLE).apply {
                     type = "*/*"
@@ -4537,12 +4549,16 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         return withSdrSection(doc)
     }
 
-    /** Adds the external SDR summary as the report's last section when a sweep has results. */
+    /** Adds the external SDR summaries and the Network Check as the report's last sections. */
     private fun withSdrSection(doc: DebriefDoc): DebriefDoc {
         val parts = sdr.reportSections()
-        if (parts.isEmpty()) return doc
+        val netParts = net.reportSections()
+        if (parts.isEmpty() && netParts.isEmpty()) return doc
         var next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
-        val added = parts.map { (title, body, rf) -> DebriefSection((next++).toString(), title, body, rf = rf) }
+        val added = parts.map { (title, body, rf) -> DebriefSection((next++).toString(), title, body, rf = rf) } +
+            netParts.map { (title, body, model) ->
+                DebriefSection((next++).toString(), title, body, alert = model.rows.any { it.flagged }, net = model)
+            }
         return doc.copy(sections = doc.sections + added)
     }
 

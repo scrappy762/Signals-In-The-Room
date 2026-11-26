@@ -56,25 +56,28 @@ internal object RadioKindSerializer : KSerializer<RadioKind> {
 
 /**
  * Which receiver the operator is sweeping with. Labels use frequency ranges, not product names.
- * Only [PHONE] scans in this build; the SDR choices are saved for the coming SDR support.
+ * The phone's own radios keep scanning whichever is picked. [NETWORK] is the active Network Check.
  */
 @Serializable
 enum class ReceiverSource {
     PHONE,
     SDR_24M_1_7G,
     SDR_1M_6G,
+    NETWORK,
     ;
 
     fun label(): String = when (this) {
         PHONE -> "Phone Wi-Fi / Bluetooth \u00b7 2.4 & 5 GHz"
         SDR_24M_1_7G -> "External SDR \u00b7 24 MHz \u2013 1.7 GHz"
         SDR_1M_6G -> "External SDR \u00b7 1 MHz \u2013 6 GHz"
+        NETWORK -> "Network Check \u00b7 devices on joined Wi-Fi"
     }
 
     fun detail(): String = when (this) {
         PHONE -> "This phone's own radios. Lists Wi-Fi access points and Bluetooth devices by name and maker."
         SDR_24M_1_7G -> "USB receiver covering 24 MHz to 1.7 GHz: VHF/UHF bugs, body wires, 433/915 MHz devices, L-band video. Needs the free Rtl-sdr driver app. Phone Wi-Fi/Bluetooth keeps scanning too."
         SDR_1M_6G -> "USB receiver covering 1 MHz to 6 GHz: HF through 2.4 and 5.8 GHz video, plus everything in between. Plugs straight into USB, no driver app. Use a powered USB-C OTG hub: it draws about 500 mA."
+        NETWORK -> "Join the site's Wi-Fi (hotel, office), then list the devices on that network and flag camera-like ones. Active check: sends discovery requests on the network. Use only on networks you are allowed to use."
     }
 
     /** Settings list summary. */
@@ -82,6 +85,7 @@ enum class ReceiverSource {
         PHONE -> "Phone radios"
         SDR_24M_1_7G -> "SDR 24 MHz\u20131.7 GHz"
         SDR_1M_6G -> "SDR 1 MHz\u20136 GHz"
+        NETWORK -> "Network Check"
     }
 
     /** Scans in this build. */
@@ -92,7 +96,11 @@ enum class ReceiverSource {
         PHONE -> null
         SDR_24M_1_7G -> TscmFrequencyPlan.Sdr.RANGE_24M_1_7G
         SDR_1M_6G -> TscmFrequencyPlan.Sdr.RANGE_1M_6G
+        NETWORK -> null
     }
+
+    /** An external SDR choice (opens Spectrum from the header). */
+    val isSdr: Boolean get() = this == SDR_24M_1_7G || this == SDR_1M_6G
 }
 
 /** Chosen on the mode screen at every launch. */
@@ -1688,6 +1696,8 @@ data class AppSettings(
     val cellWarnDrop: Boolean = true,
     /** Warn on any 2G connection, anywhere. US 2G is retired. */
     val cellWarnAnyTwoG: Boolean = true,
+    /** The operator has read the Network Check notice (it sends packets on the joined network). */
+    val networkCheckAck: Boolean = false,
     /**
      * Days after a place is opened. 0 is none: the first visit is the only quiet one.
      * Missing JSON is 3, the same start trusted networks use.
