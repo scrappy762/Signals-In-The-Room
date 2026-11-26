@@ -179,4 +179,26 @@ class SdrSweepTest {
         val qi = SdrSweep.classify(SdrSweep.Detection(140_000L, -40f, -80f, 0, 0, 1, 2_000), null)
         assertTrue(qi.innocent.any { it.from == TscmFrequencyPlan.Source.RED_ONE })
     }
+
+    @Test
+    fun reportModelDropsNoiseAndInnocentFromPriority() {
+        val list = listOf(
+            // Heard once in five scans: noise, dropped.
+            SdrSweep.Detection(171_845_000L, -50f, -82f, 0, 0, 1, 5_000, SdrSweep.Versus.NEW),
+            // New Wi-Fi: likely innocent, not a priority even though new.
+            SdrSweep.Detection(2_405_037_000L, -40f, -80f, 0, 0, 3, 20_000, SdrSweep.Versus.NEW),
+            // 5.8 GHz video, heard 4 times: priority.
+            SdrSweep.Detection(5_800_000_000L, -45f, -80f, 0, 0, 4, 6_000_000, SdrSweep.Versus.NEW),
+        )
+        val (text, rf) = SdrSweep.reportModel(list, true, "Full range", 5, spurHz = null, rangeLabel = "1 MHz \u2013 6 GHz")!!
+        assertEquals(1, rf.rows.size)
+        assertEquals("5.8 GHz video", rf.rows[0].why)
+        assertEquals("NEW", rf.rows[0].base)
+        assertTrue(rf.rows[0].high)
+        assertTrue(rf.facts.any { it.first == "Signals" && it.second.startsWith("2 confirmed") })
+        assertTrue(rf.innocent.contains("Wi-Fi"))
+        assertFalse(text.contains("171.8450"))
+        // Harmonic notes stop after a few dozen multiples.
+        assertTrue(TscmFrequencyPlan.harmonicsOf(56_894_500L).isEmpty())
+    }
 }

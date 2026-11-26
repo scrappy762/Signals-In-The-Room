@@ -4542,7 +4542,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val parts = sdr.reportSections()
         if (parts.isEmpty()) return doc
         var next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
-        val added = parts.map { (title, body) -> DebriefSection((next++).toString(), title, body) }
+        val added = parts.map { (title, body, rf) -> DebriefSection((next++).toString(), title, body, rf = rf) }
         return doc.copy(sections = doc.sections + added)
     }
 

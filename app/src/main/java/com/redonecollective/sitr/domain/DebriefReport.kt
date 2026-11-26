@@ -41,6 +41,35 @@ data class DebriefSection(
     val alert: Boolean = false,
     val chart: ReportChart? = null,
     val after: String = "",
+    /** External SDR results drawn as a summary box, spectrum chart and table. [body] is the text copy. */
+    val rf: RfReport? = null,
+)
+
+/** One priority signal row in the RF section table. */
+data class RfRow(
+    val mhz: String,
+    val aboveDb: String,
+    val band: String,
+    /** High or extreme threat band. */
+    val high: Boolean,
+    val why: String,
+    /** NEW, STRONGER, a dash, or blank when no baseline was used. */
+    val base: String,
+)
+
+/** Structured RF spectrum sweep section for the PDF. */
+data class RfReport(
+    val facts: List<Pair<String, String>>,
+    val rows: List<RfRow>,
+    val baselineUsed: Boolean,
+    val innocent: String,
+    val limits: String,
+    /** Max-hold power per column across [lowHz]..[highHz], dBFS. Empty when no chart. */
+    val spectrum: List<Float> = emptyList(),
+    val lowHz: Long = 0L,
+    val highHz: Long = 0L,
+    val markersHz: List<Long> = emptyList(),
+    val hot: List<Pair<Long, Long>> = emptyList(),
 )
 
 data class DebriefPlaces(

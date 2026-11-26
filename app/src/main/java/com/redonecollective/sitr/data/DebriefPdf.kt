@@ -24,6 +24,8 @@ import androidx.compose.ui.graphics.vector.VectorNode
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.graphics.vector.toPath
 import com.redonecollective.sitr.domain.DebriefDoc
+import com.redonecollective.sitr.domain.RfRow
+import com.redonecollective.sitr.domain.RfReport
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.domain.FlockApproach
 import com.redonecollective.sitr.domain.FlockCamera
@@ -75,6 +77,8 @@ object DebriefPdf {
     private val TAKE_BG by lazy { Color.parseColor("#E8F1FB") }
     private val META_RULE by lazy { Color.parseColor("#E2E8ED") }
     private val PLOT_PANEL by lazy { Color.parseColor("#F4F6F9") }
+    private val AMBER_PDF by lazy { Color.parseColor("#C47A00") }
+    private val SIGNAL_RED_PDF by lazy { Color.parseColor("#D7263D") }
     private val PLOT_INNER by lazy { Color.parseColor("#FFFFFF") }
     private val PLOT_GRID by lazy { Color.parseColor("#E4EAF2") }
     private val PATH_OTHER by lazy { Color.parseColor("#64748B") }
@@ -212,6 +216,14 @@ object DebriefPdf {
                 val skip = (if (section.body.isNotBlank()) textLines(section.body) else 0) +
                     (if (section.after.isNotBlank()) textLines(section.after) else 0)
                 advance(skip)
+                continue
+            }
+            val rf = section.rf
+            if (rf != null) {
+                out += sectionHead(section.number, section.title, section.alert)
+                rfBlocks(rf).forEach { out += it }
+                advance(textLines(section.body))
+                out += spacer(8f)
                 continue
             }
             out += sectionHead(section.number, section.title, section.alert)
@@ -499,6 +511,166 @@ object DebriefPdf {
             canvas.translate(MARGIN + 96f, y + 4f)
             valueLayout.draw(canvas)
             canvas.restore()
+        }
+    }
+
+    /**
+     * RF spectrum sweep: summary box (like the report header block), spectrum chart, a plain table of
+     * priority signals, then the likely-innocent line and limits. Nothing is bold except labels.
+     */
+    private fun rfBlocks(rf: RfReport): List<Block> {
+        val out = ArrayList<Block>()
+        rf.facts.forEachIndexed { i, (k, v) -> out += metaRow(k, v, zebra = i % 2 == 0) }
+        out += spacer(8f)
+        if (rf.spectrum.size > 8 && rf.highHz > rf.lowHz) {
+            out += rfChartBlock(rf)
+            out += spacer(8f)
+        }
+        out += rfLabelBlock(if (rf.rows.isEmpty()) "PRIORITY SIGNALS TO CONFIRM \u2014 NONE" else "PRIORITY SIGNALS TO CONFIRM")
+        if (rf.rows.isNotEmpty()) {
+            out += rfTableRow(null, rf.baselineUsed, zebra = false)
+            rf.rows.forEachIndexed { i, row -> out += rfTableRow(row, rf.baselineUsed, zebra = i % 2 == 1) }
+        }
+        out += spacer(8f)
+        if (rf.innocent.isNotBlank()) {
+            out += rfLabelBlock("LIKELY INNOCENT")
+            out += textBlock(layout(rf.innocent, CONTENT_W, 9f, muted = false))
+            out += spacer(6f)
+        }
+        out += textBlock(layout(rf.limits, CONTENT_W, 8.5f, muted = true))
+        return out
+    }
+
+    private fun rfLabelBlock(text: String) = Block(16f, keepWithNext = true) { canvas, y ->
+        val p = Paint().apply {
+            color = PHOS
+            textSize = 8f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            isAntiAlias = true
+            letterSpacing = 0.06f
+        }
+        canvas.drawText(text, MARGIN, y + 11f, p)
+    }
+
+    /** Column x offsets within the content width. */
+    private val rfCols = floatArrayOf(0f, 84f, 154f, 254f, 0f)
+
+    private fun rfTableRow(row: RfRow?, baseline: Boolean, zebra: Boolean): Block {
+        val h = 16f
+        return Block(h, keepWithNext = row == null) { canvas, y ->
+            if (row == null) {
+                val rule = Paint().apply { color = RULE; strokeWidth = 0.8f }
+                canvas.drawLine(MARGIN, y + h, PAGE_W - MARGIN, y + h, rule)
+            } else if (zebra) {
+                val fill = Paint().apply { color = META_RULE; style = Paint.Style.FILL }
+                canvas.drawRect(MARGIN - 4f, y, PAGE_W - MARGIN + 4f, y + h, fill)
+            }
+            val head = row == null
+            fun paint(mono: Boolean = false, c: Int = INK) = Paint().apply {
+                color = if (head) MUTED else c
+                textSize = if (head) 7.5f else 9f
+                typeface = when {
+                    head -> Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    mono -> Typeface.MONOSPACE
+                    else -> Typeface.create(PDF_SANS, Typeface.NORMAL)
+                }
+                isAntiAlias = true
+                if (head) letterSpacing = 0.05f
+            }
+            val base = y + 11.5f
+            val baseX = PAGE_W - MARGIN - 52f
+            if (head) {
+                canvas.drawText("FREQ (MHZ)", MARGIN + rfCols[0], base, paint())
+                canvas.drawText("ABOVE FLOOR", MARGIN + rfCols[1], base, paint())
+                canvas.drawText("BAND", MARGIN + rfCols[2], base, paint())
+                canvas.drawText("WHY FLAGGED", MARGIN + rfCols[3], base, paint())
+                if (baseline) canvas.drawText("VS BASELINE", baseX, base, paint())
+                return@Block
+            }
+            val r = row ?: return@Block
+            canvas.drawText(r.mhz, MARGIN + rfCols[0], base, paint(mono = true))
+            canvas.drawText(r.aboveDb, MARGIN + rfCols[1], base, paint())
+            val bandPaint = paint()
+            canvas.drawText(r.band, MARGIN + rfCols[2], base, bandPaint)
+            if (r.high) {
+                val w = bandPaint.measureText(r.band)
+                val mark = Paint().apply { color = SIGNAL_RED_PDF; style = Paint.Style.FILL; isAntiAlias = true }
+                val cx = MARGIN + rfCols[2] + w + 7f
+                val path = android.graphics.Path().apply {
+                    moveTo(cx, base - 7f); lineTo(cx + 4f, base - 1f); lineTo(cx - 4f, base - 1f); close()
+                }
+                canvas.drawPath(path, mark)
+            }
+            canvas.drawText(r.why, MARGIN + rfCols[3], base, paint())
+            if (baseline && r.base.isNotBlank()) {
+                val c = if (r.base == "\u2014") MUTED else AMBER_PDF
+                canvas.drawText(r.base, baseX, base, paint(c = c))
+            }
+        }
+    }
+
+    /** Spectrum across the swept range: hot bug segments shaded, priority signals marked. */
+    private fun rfChartBlock(rf: RfReport): Block {
+        val h = 118f
+        return Block(h) { canvas, y ->
+            val left = MARGIN
+            val right = PAGE_W - MARGIN
+            val top = y + 2f
+            val bottom = y + h - 16f
+            val panel = Paint().apply { color = PLOT_PANEL; style = Paint.Style.FILL }
+            canvas.drawRect(left, top, right, bottom, panel)
+            val span = (rf.highHz - rf.lowHz).toFloat()
+            fun xOf(hz: Long) = left + ((hz - rf.lowHz) / span).coerceIn(0f, 1f) * (right - left)
+            val hotPaint = Paint().apply { color = Color.argb(28, 0xE1, 0x1D, 0x48); style = Paint.Style.FILL }
+            for ((a, b) in rf.hot) {
+                if (b < rf.lowHz || a > rf.highHz) continue
+                canvas.drawRect(xOf(a), top, xOf(b), bottom, hotPaint)
+            }
+            val shown = rf.spectrum.filter { it > -119f }
+            if (shown.isNotEmpty()) {
+                val lo = (shown.minOrNull() ?: -100f) - 2f
+                val hi = (shown.maxOrNull() ?: -20f) + 2f
+                val range = (hi - lo).coerceAtLeast(10f)
+                val line = Paint().apply {
+                    color = PHOS
+                    strokeWidth = 0.9f
+                    style = Paint.Style.STROKE
+                    isAntiAlias = true
+                }
+                val path = android.graphics.Path()
+                var started = false
+                val n = rf.spectrum.size
+                for (i in 0 until n) {
+                    val v = rf.spectrum[i]
+                    if (v <= -119f) continue
+                    val x = left + i.toFloat() / (n - 1) * (right - left)
+                    val yy = bottom - ((v - lo) / range) * (bottom - top - 4f)
+                    if (!started) { path.moveTo(x, yy); started = true } else path.lineTo(x, yy)
+                }
+                canvas.drawPath(path, line)
+            }
+            val mark = Paint().apply { color = AMBER_PDF; style = Paint.Style.FILL; isAntiAlias = true }
+            for (hz in rf.markersHz) {
+                if (hz < rf.lowHz || hz > rf.highHz) continue
+                val x = xOf(hz)
+                val p = android.graphics.Path().apply {
+                    moveTo(x, top + 8f); lineTo(x - 3.5f, top + 1.5f); lineTo(x + 3.5f, top + 1.5f); close()
+                }
+                canvas.drawPath(p, mark)
+            }
+            val axis = Paint().apply {
+                color = MUTED
+                textSize = 7.5f
+                isAntiAlias = true
+                typeface = Typeface.create(PDF_SANS, Typeface.NORMAL)
+            }
+            fun mhz(hz: Long) = if (hz >= 1_000_000_000L) String.format(java.util.Locale.US, "%.2f GHz", hz / 1e9)
+                else String.format(java.util.Locale.US, "%.0f MHz", hz / 1e6)
+            canvas.drawText(mhz(rf.lowHz), left, y + h - 4f, axis)
+            val hiText = mhz(rf.highHz)
+            canvas.drawText(hiText, right - axis.measureText(hiText), y + h - 4f, axis)
+            val key = "Shaded: hottest bug segments  \u00b7  \u25bc priority signals"
+            canvas.drawText(key, (left + right) / 2f - axis.measureText(key) / 2f, y + h - 4f, axis)
         }
     }
 
