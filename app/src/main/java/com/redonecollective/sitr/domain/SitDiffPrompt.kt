@@ -78,7 +78,7 @@ object SitDiffPrompt {
             appendLine("- Wi-Fi rows are access points only. Associated clients are invisible.")
             appendLine("- Extra attention / signature matches are hypotheses, not identity, not a person or vehicle.")
             appendLine("- GPS stamps (if present) are this phone at hear-time, not the other radio.")
-            appendLine("- Last 15 minutes vs a named sweep is not the same net (RAM about 400 vs sweep ${Sweep.RADIO_CAP}). Missing BLE on the RAM side can be eviction, not gone.")
+            appendLine("- Last 15 minutes vs a named sweep is not the same net (RAM about 400 vs sweep ${Sit.RADIO_CAP}). Missing BLE on the RAM side can be eviction, not gone.")
             appendLine("- Presence is not co-travel. Do not invent a tail, a follower, or a camera location.")
             appendLine("- A radio marked mine was claimed by the operator. Do not treat it as an unexplained follower.")
             appendLine("- A flood note is a burst of new addresses, not a follower.")
@@ -113,7 +113,7 @@ object SitDiffPrompt {
             appendLine("Only in second sweep by radio: Wi-Fi ${onlySecondB.first}  BLE ${onlySecondB.second}  RAND BLE ${onlySecondB.third}")
             appendLine("In both by radio: Wi-Fi ${bothB.first}  BLE ${bothB.second}  RAND BLE ${bothB.third}")
             if (thisSit.ram || second.ram) {
-                appendLine("Cap note: last 15 minutes is Live RAM (about 400). A named sweep keeps up to ${Sweep.RADIO_CAP}. Counts are not the same net.")
+                appendLine("Cap note: last 15 minutes is Live RAM (about 400). A named sweep keeps up to ${Sit.RADIO_CAP}. Counts are not the same net.")
             }
             appendLine()
             appendLine("Exclusive Extra attention:")

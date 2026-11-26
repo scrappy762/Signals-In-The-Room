@@ -295,7 +295,7 @@ object SitPathPlot {
         fun keyLine(): String {
             val sit = if (secondary) "Second sweep. " else ""
             val what = detail.trim().ifBlank { "Signal changed." }
-            return "$sweep${title()} · $confidence · ${whenLine()}. $what"
+            return "$sit${title()} · $confidence · ${whenLine()}. $what"
         }
     }
 

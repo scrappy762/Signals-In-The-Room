@@ -195,7 +195,7 @@ object SitDiff {
         val both = thisKeys.intersect(secondKeys)
         val ramNote = if (thisSit.ram || second.ram) {
             "Last 15 minutes is the Live RAM set (about 400 radios). " +
-                "A named sweep keeps up to ${Sweep.RADIO_CAP}. Counts are not the same net."
+                "A named sweep keeps up to ${Sit.RADIO_CAP}. Counts are not the same net."
         } else {
             null
         }
@@ -263,7 +263,7 @@ object SitDiff {
             add("Second sweep" to second.name)
             add("This radios" to thisSit.radios.size.toString())
             add("Second radios" to second.radios.size.toString())
-            if (ramNote != null) add("Caps" to "RAM ~400 vs sweep ${Sweep.RADIO_CAP}")
+            if (ramNote != null) add("Caps" to "RAM ~400 vs sweep ${Sit.RADIO_CAP}")
         }
         val figure = AircraftTrail.applyWalk(
             AircraftTrail.applyWalk(
@@ -457,7 +457,7 @@ object SitDiff {
         val net = if (side.ram) {
             "last 15 minutes in memory (about 400 radios)"
         } else {
-            "named window (up to ${Sweep.RADIO_CAP})"
+            "named window (up to ${Sit.RADIO_CAP})"
         }
         return "$heading: ${side.name}\n${side.radios.size} radios · $net\n"
     }

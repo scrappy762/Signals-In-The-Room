@@ -1144,7 +1144,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Optional Static Sweep baseline: a session named Baseline, recorded outside or in the hallway. */
-    fun startBaseline() = startSit("$BASELINE_PREFIX · ${Sweep.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())}")
+    fun startBaseline() = startSit("$BASELINE_PREFIX · ${Sit.defaultName(System.currentTimeMillis(), LanguageText.dateLocale())}")
 
     fun startRoomSweep() = startSit(defaultSitName())
 
