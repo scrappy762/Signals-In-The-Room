@@ -1,5 +1,7 @@
 package com.redonecollective.sitr.domain.sdr
 
+import com.redonecollective.sitr.domain.RfReport
+import com.redonecollective.sitr.domain.RfRow
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import java.util.Locale
 import kotlin.math.abs
@@ -163,11 +165,11 @@ object SdrSweep {
     }
 
     /** Fold one capture's peaks into the running list (same signal within [MERGE_HZ]). */
-    fun merge(current: List<Detection>, peaks: List<Peak>, now: Long): List<Detection> {
+    fun merge(current: List<Detection>, peaks: List<Peak>, now: Long, mergeHz: Long = MERGE_HZ): List<Detection> {
         if (peaks.isEmpty()) return current
         val out = current.toMutableList()
         for (p in peaks) {
-            val i = out.indexOfFirst { abs(it.hz - p.hz) <= MERGE_HZ }
+            val i = out.indexOfFirst { abs(it.hz - p.hz) <= mergeHz }
             if (i < 0) {
                 out += Detection(p.hz, p.db, p.floorDb, now, now, 1, p.widthHz)
             } else {
@@ -187,10 +189,10 @@ object SdrSweep {
     }
 
     /** NEW when the baseline never heard it, STRONGER when 6 dB or more above it. */
-    fun compare(room: List<Detection>, baseline: List<Detection>?): List<Detection> {
+    fun compare(room: List<Detection>, baseline: List<Detection>?, tolHz: Long = MERGE_HZ): List<Detection> {
         if (baseline == null) return room.map { it.copy(versus = Versus.NONE) }
         return room.map { d ->
-            val b = baseline.firstOrNull { abs(it.hz - d.hz) <= MERGE_HZ }
+            val b = baseline.firstOrNull { abs(it.hz - d.hz) <= maxOf(tolHz, it.widthHz / 2, d.widthHz / 2) }
             val v = when {
                 b == null -> Versus.NEW
                 d.snrDb - b.snrDb >= 6f -> Versus.STRONGER
@@ -286,85 +288,171 @@ object SdrSweep {
         else -> "${n}th"
     }
 
-    /**
-     * Short report section: what the external SDR heard, ranked against the TSCM frequency plan.
-     * Null when there is nothing to report.
-     */
+    /** Text form of [reportModel], for the plain-text report and tests. */
     fun reportSummary(
         detections: List<Detection>,
         baselineSet: Boolean,
         presetLabel: String,
         sweeps: Int,
-        maxPriority: Int = 8,
+        maxPriority: Int = 10,
         receiverLabel: String = "External SDR, 24 MHz \u2013 1.7 GHz",
         spurHz: Long? = CRYSTAL_HZ,
         rangeLabel: String = "24 MHz \u2013 1.7 GHz",
-    ): String? {
+    ): String? = reportModel(detections, baselineSet, presetLabel, sweeps, receiverLabel, spurHz, rangeLabel, maxPriority)?.first
+
+    /** Worth an operator's follow-up: scores high and is not just a likely-innocent service. */
+    fun isPriority(v: Verdict): Boolean {
+        val uplink = v.additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK }
+        if (v.spur || v.score < 40) return false
+        return v.innocent.isEmpty() || v.listed.isNotEmpty() || v.jammer || uplink
+    }
+
+    /** Short reason for the report table. */
+    fun shortWhy(v: Verdict): String {
+        val add = v.additions
+        return when {
+            v.jammer -> "possible GPS jammer"
+            v.listed.isNotEmpty() -> "listed channel"
+            add.any { it.kind == TscmFrequencyPlan.Kind.VIDEO } ->
+                add.first { it.kind == TscmFrequencyPlan.Kind.VIDEO }.name.substringBefore(" analog") + " video"
+            add.any { it.kind == TscmFrequencyPlan.Kind.DECT } -> "DECT band"
+            add.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } -> "cellular uplink"
+            v.harmonics.isNotEmpty() -> v.harmonics.first().let { (h, n) -> "${h.name} \u00d7$n" }
+            v.hottest -> "hot bug segment"
+            v.threat == TscmFrequencyPlan.Threat.EXTREME || v.threat == TscmFrequencyPlan.Threat.HIGH -> "high-threat band"
+            else -> "strong signal"
+        }
+    }
+
+    /** Short band label for the report table. */
+    fun shortBand(v: Verdict): String {
+        val uplink = v.additions.firstOrNull { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK }
+        if (uplink != null) {
+            val code = Regex("""\((B[^,)]*)""").find(uplink.name)?.groupValues?.get(1)
+            return if (code != null) "Uplink $code" else "5G shared"
+        }
+        v.band?.let { return it.name }
+        val a = v.additions.firstOrNull() ?: return ""
+        return when (a.kind) {
+            TscmFrequencyPlan.Kind.VIDEO -> a.name.substringBefore(" analog")
+            else -> a.name
+        }
+    }
+
+    private fun shortSource(source: String): String =
+        source.substringBefore(",").substringBefore(" (").trim()
+
+    /**
+     * RF section for the report: a summary box, priority table and chart for the PDF, plus a text copy.
+     * Only signals heard in 2+ scans count when there were 2+ scans, which drops one-off noise.
+     */
+    fun reportModel(
+        detections: List<Detection>,
+        baselineSet: Boolean,
+        presetLabel: String,
+        sweeps: Int,
+        receiverLabel: String = "External SDR, 24 MHz \u2013 1.7 GHz",
+        spurHz: Long? = CRYSTAL_HZ,
+        rangeLabel: String = "24 MHz \u2013 1.7 GHz",
+        maxRows: Int = 10,
+        spectrum: FloatArray? = null,
+        lowHz: Long = 0L,
+        highHz: Long = 0L,
+    ): Pair<String, RfReport>? {
         if (detections.isEmpty()) return null
-        val rows = detections.map { it to classify(it, spurHz) }
+        val minHits = if (sweeps >= 2) 2 else 1
+        val rows = detections.filter { it.hits >= minHits }.map { it to classify(it, spurHz) }
         val spurs = rows.count { it.second.spur }
         val real = rows.filterNot { it.second.spur }
+        val allPriority = real.filter { isPriority(it.second) }.sortedByDescending { it.second.score }
+        val priority = allPriority.take(maxRows)
+        val innocent = real.filter { r ->
+            r.second.innocent.isNotEmpty() && !isPriority(r.second)
+        }
         val hot = real.count {
             it.second.threat == TscmFrequencyPlan.Threat.EXTREME || it.second.threat == TscmFrequencyPlan.Threat.HIGH
         }
-        val listed = real.count { it.second.listed.isNotEmpty() }
-        val innocent = real.filter {
-            it.second.innocent.isNotEmpty() && it.second.listed.isEmpty() &&
-                it.second.additions.none { a -> a.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } && !it.second.jammer
-        }
+        val uplinks = real.count { r -> r.second.additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } }
+        val jammers = real.count { it.second.jammer }
         val newCount = real.count { it.first.versus == Versus.NEW }
         val stronger = real.count { it.first.versus == Versus.STRONGER }
-        val priority = real
-            .filter { it.second.innocent.isEmpty() || it.second.listed.isNotEmpty() || it.first.versus == Versus.NEW || it.second.additions.isNotEmpty() }
-            .filter { it.second.score >= 40 }
-            .sortedByDescending { it.second.score }
-            .take(maxPriority)
-        return buildString {
-            appendLine(
-                "$receiverLabel \u00b7 $presetLabel \u00b7 " +
-                    "$sweeps scan${if (sweeps == 1) "" else "s"} \u00b7 baseline ${if (baselineSet) "used" else "not used"}.",
+
+        val facts = buildList {
+            add("Receiver" to receiverLabel)
+            add("Scans" to "$sweeps \u00b7 $presetLabel \u00b7 baseline ${if (baselineSet) "used" else "not used"}")
+            add(
+                "Signals" to if (minHits == 2) "${real.size} confirmed (heard in 2+ scans)"
+                else "${real.size} above the noise floor (one scan)",
             )
-            appendLine(
-                "${real.size} signal${if (real.size == 1) "" else "s"} above the noise floor: " +
-                    "$hot in high or extreme threat bands, $listed on channels from the TSCM frequency list, " +
-                    "${innocent.size} matching likely innocent services. $spurs receiver spur${if (spurs == 1) "" else "s"} filtered.",
+            add(
+                "To confirm" to "${allPriority.size}" +
+                    if (allPriority.size > priority.size) " (top ${priority.size} shown)" else "",
             )
-            val uplinks = real.count { r -> r.second.additions.any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK } }
-            val jammers = real.count { it.second.jammer }
-            if (uplinks > 0) appendLine(
-                "$uplinks on cellular uplink frequencies (phones and cellular bugs or trackers transmit there; " +
-                    "check whether phones in the room were in use).",
-            )
-            if (jammers > 0) appendLine("$jammers wide signal${if (jammers == 1) "" else "s"} on a GPS band: possible GPS jammer.")
-            appendLine("Matches use the TSCM frequency guide plus the Red One list of modern bands.")
-            if (baselineSet) appendLine("Against the baseline: $newCount new, $stronger at least 6 dB stronger in the room.")
-            appendLine()
-            if (priority.isEmpty()) {
-                appendLine("Priority signals: none. No signal fell on a listed channel or scored high enough to flag.")
-            } else {
-                appendLine("Priority signals to confirm:")
-                for ((d, v) in priority) {
-                    val tag = when (d.versus) {
-                        Versus.NEW -> " \u00b7 NEW"
-                        Versus.STRONGER -> " \u00b7 STRONGER"
-                        else -> ""
-                    }
-                    appendLine(String.format(Locale.US, "  \u2022 %s MHz \u00b7 %.0f dB above floor \u00b7 %s%s", d.mhz, d.snrDb, v.notes(), tag))
-                }
-            }
-            if (innocent.isNotEmpty()) {
-                val groups = innocent.groupingBy { it.second.innocent.first().source }.eachCount()
-                    .entries.sortedByDescending { it.value }.take(5)
-                appendLine()
-                appendLine("Likely innocent: " + groups.joinToString("; ") { "${it.key} (${it.value})" } + ".")
-            }
-            appendLine()
-            append(
-                "A listed channel or high-threat band is a lead to confirm with a spectrum analyzer and a " +
-                    "physical search, not an identification. Hopping, burst and digital transmitters, and " +
-                    "anything outside $rangeLabel, may not appear.",
+            add("Likely innocent" to "${innocent.size}")
+            add("High-threat bands" to "$hot")
+            if (baselineSet) add("Vs baseline" to "$newCount new \u00b7 $stronger stronger by 6 dB or more")
+            if (uplinks > 0) add("Cellular uplink" to "$uplinks \u00b7 check whether phones in the room were in use")
+            if (jammers > 0) add("GPS jammer" to "$jammers wide signal${if (jammers == 1) "" else "s"} on a GPS band")
+            if (spurHz != null) add("Filtered" to "$spurs receiver spur${if (spurs == 1) "" else "s"}")
+        }
+        val tableRows = priority.map { (d, v) ->
+            RfRow(
+                mhz = d.mhz,
+                aboveDb = String.format(Locale.US, "%.0f dB", d.snrDb),
+                band = shortBand(v),
+                high = v.threat == TscmFrequencyPlan.Threat.EXTREME || v.threat == TscmFrequencyPlan.Threat.HIGH,
+                why = shortWhy(v),
+                base = if (!baselineSet) "" else when (d.versus) {
+                    Versus.NEW -> "NEW"
+                    Versus.STRONGER -> "STRONGER"
+                    else -> "\u2014"
+                },
             )
         }
+        val innocentLine = innocent.groupingBy { shortSource(it.second.innocent.first().source) }.eachCount()
+            .entries.sortedByDescending { it.value }.take(6)
+            .joinToString(" \u00b7 ") { "${it.key} ${it.value}" }
+        val limits = "A listed channel or high-threat band is a lead to confirm with a spectrum analyzer and a " +
+            "physical search, not an identification. Hopping, burst and digital transmitters, and anything " +
+            "outside $rangeLabel, may not appear. Matches use the TSCM frequency guide plus the Red One list."
+        val text = buildString {
+            facts.forEach { (k, v) -> appendLine("$k  $v") }
+            appendLine(
+                "${real.size} signal${if (real.size == 1) "" else "s"} above the noise floor" +
+                    (if (minHits == 2) ", heard in 2+ scans" else "") +
+                    "; ${allPriority.size} to confirm, ${innocent.size} likely innocent. " +
+                    "$spurs receiver spur${if (spurs == 1) "" else "s"} filtered.",
+            )
+            appendLine()
+            if (tableRows.isEmpty()) {
+                appendLine("Priority signals to confirm  none")
+            } else {
+                appendLine("Priority signals to confirm")
+                for (r in tableRows) {
+                    val mark = if (r.high) " \u25b2" else ""
+                    appendLine("  ${r.mhz} MHz   +${r.aboveDb}   ${r.band}$mark   ${r.why}   ${r.base}".trimEnd())
+                }
+            }
+            if (innocentLine.isNotBlank()) {
+                appendLine()
+                appendLine("Likely innocent  $innocentLine")
+            }
+            appendLine()
+            append(limits)
+        }
+        val report = RfReport(
+            facts = facts,
+            rows = tableRows,
+            baselineUsed = baselineSet,
+            innocent = innocentLine,
+            limits = limits,
+            spectrum = spectrum?.toList().orEmpty(),
+            lowHz = lowHz,
+            highHz = highHz,
+            markersHz = priority.map { it.first.hz },
+            hot = TscmFrequencyPlan.hottest,
+        )
+        return text to report
     }
 
     /** CSV for the collector service. One row per signal, highest priority first. */

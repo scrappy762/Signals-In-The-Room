@@ -294,10 +294,11 @@ object TscmFrequencyPlan {
     fun innocentAt(hz: Long): List<InnocentSource> = innocentSources.filter { hz in it.startHz..it.endHz }
 
     /** Harmonic families [hz] falls on (n ≥ 1), within [ppm] parts per million. */
-    fun harmonicsOf(hz: Long, ppm: Double = 50.0): List<Pair<Harmonic, Long>> =
+    fun harmonicsOf(hz: Long, ppm: Double = 50.0, maxMultiple: Long = 40): List<Pair<Harmonic, Long>> =
         harmonics.mapNotNull { h ->
             val n = Math.round(hz.toDouble() / h.baseHz)
-            if (n < 1) return@mapNotNull null
+            // Past a few dozen multiples almost any frequency "matches", so the note means nothing.
+            if (n < 1 || n > maxMultiple) return@mapNotNull null
             val expected = n * h.baseHz
             val tol = expected * ppm / 1_000_000.0
             // Past the point where the tolerance covers the spacing, every frequency would "match".
