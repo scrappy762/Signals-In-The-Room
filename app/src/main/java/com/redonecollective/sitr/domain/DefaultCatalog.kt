@@ -2763,7 +2763,7 @@ object DefaultCatalog {
         colorIndex = Hue.MESH,
         kind = SignatureClass.MESH,
         matchAny = true,
-        notes = "goTenna Mesh or Pro companion radio. Pairs over BLE; the mesh itself is UHF and The phone cannot hear it. Pro is sold to agencies. Pattern match, not that operator.",
+        notes = "goTenna Mesh or Pro companion radio. Pairs over BLE; the mesh itself is UHF and the phone cannot hear it. Pro is sold to agencies. Pattern match, not that operator.",
         builtIn = true,
         rules = listOf(
             uuid("1276aaee-df5e-11e6-bf01-fe55135034f3"),
@@ -3060,7 +3060,7 @@ object DefaultCatalog {
         colorIndex = Hue.SURVEILLANCE,
         kind = SignatureClass.SURVEILLANCE,
         matchAny = true,
-        notes = "Iteris roadside Bluetooth travel-time reader (Vantage Velocity, now BlueTOAD Spectra / Spectra CV). Samples phones, headsets, and in-car Bluetooth as vehicles pass; matching the same ID at two points gives speed. About 100 m. A sample, not a full count. Quiet or Ethernet-only cabinets may not advertise. Spectra CV also uses 5.9 GHz C-V2X, which The phone cannot hear. IEEE Iteris OUI can also hit other Iteris roadside kit. Pattern match, not that cabinet.",
+        notes = "Iteris roadside Bluetooth travel-time reader (Vantage Velocity, now BlueTOAD Spectra / Spectra CV). Samples phones, headsets, and in-car Bluetooth as vehicles pass; matching the same ID at two points gives speed. About 100 m. A sample, not a full count. Quiet or Ethernet-only cabinets may not advertise. Spectra CV also uses 5.9 GHz C-V2X, which the phone cannot hear. IEEE Iteris OUI can also hit other Iteris roadside kit. Pattern match, not that cabinet.",
         builtIn = true,
         rules = listOf(
             // IEEE MA-L registered to Iteris, Inc.
