@@ -141,13 +141,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager
         val device = usb?.let { HackRfUsb.find(it) }
         if (usb == null || device == null) {
-            _ui.update {
-                it.copy(
-                    connecting = false,
-                    message = "No 1 MHz \u2013 6 GHz receiver found on USB. Plug it in through a powered " +
-                        "USB-C OTG hub (it draws about 500 mA) and try again.",
-                )
-            }
+            _ui.update { it.copy(connecting = false, message = usbDiagnosis(usb)) }
             return
         }
         _ui.update { it.copy(connecting = true, message = null) }
@@ -171,6 +165,32 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
         val pending = PendingIntent.getBroadcast(context, 0, Intent(action).setPackage(context.packageName), flags)
         usb.requestPermission(device, pending)
+    }
+
+    /** Plain-language reason no receiver was found, listing what the tablet does see on USB. */
+    private fun usbDiagnosis(usb: UsbManager?): String {
+        if (usb == null) return "This device has no USB host support, so it cannot use an external receiver."
+        val seen = usb.deviceList.values.toList()
+        if (seen.isEmpty()) {
+            return "The tablet sees no USB devices at all, so the problem is the connection, not the app. " +
+                "Check: OTG is switched on in Settings (search \u201cOTG\u201d); the cable carries data, not " +
+                "just charge; the OTG adapter is on the tablet end; the PortaPack is in HackRF mode. " +
+                "Try another cable or a powered OTG hub."
+        }
+        val list = seen.joinToString("; ") { d ->
+            val name = runCatching { listOfNotNull(d.manufacturerName, d.productName).joinToString(" ") }.getOrDefault("").ifBlank { "unnamed device" }
+            String.format(java.util.Locale.US, "%s (%04x:%04x)", name, d.vendorId, d.productId)
+        }
+        val family = seen.firstOrNull { it.vendorId == HackRfUsb.VENDOR_ID }
+        return if (family != null) {
+            "A HackRF-family device is connected, but not in receiver mode " +
+                String.format(java.util.Locale.US, "(%04x:%04x). ", family.vendorId, family.productId) +
+                "On a PortaPack choose HackRF mode, then unplug and replug. If it was started holding the DFU " +
+                "button, restart it normally. USB devices seen: $list"
+        } else {
+            "No 1 MHz \u2013 6 GHz receiver found. USB devices the tablet sees: $list. " +
+                "If your receiver is listed with a different ID, send this message to support."
+        }
     }
 
     private fun openHackRf(usb: UsbManager, device: UsbDevice) {
