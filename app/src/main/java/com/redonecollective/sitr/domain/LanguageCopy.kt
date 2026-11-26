@@ -17,34 +17,8 @@ data class EnglishLine(
 data class BundledLanguage(val tag: String, val name: String, val english: String)
 
 object BundledLanguages {
-    val all: List<BundledLanguage> = listOf(
-        BundledLanguage("sq", "Shqip", "Albanian"),
-        BundledLanguage("bg", "Български", "Bulgarian"),
-        BundledLanguage("hr", "Hrvatski", "Croatian"),
-        BundledLanguage("cs", "Čeština", "Czech"),
-        BundledLanguage("da", "Dansk", "Danish"),
-        BundledLanguage("nl", "Nederlands", "Dutch"),
-        BundledLanguage("et", "Eesti", "Estonian"),
-        BundledLanguage("fi", "Suomi", "Finnish"),
-        BundledLanguage("fr", "Français", "French"),
-        BundledLanguage("de", "Deutsch", "German"),
-        BundledLanguage("el", "Ελληνικά", "Greek"),
-        BundledLanguage("hu", "Magyar", "Hungarian"),
-        BundledLanguage("is", "Íslenska", "Icelandic"),
-        BundledLanguage("it", "Italiano", "Italian"),
-        BundledLanguage("lv", "Latviešu", "Latvian"),
-        BundledLanguage("lt", "Lietuvių", "Lithuanian"),
-        BundledLanguage("mk", "Македонски", "Macedonian"),
-        BundledLanguage("nb", "Norsk", "Norwegian"),
-        BundledLanguage("pl", "Polski", "Polish"),
-        BundledLanguage("pt", "Português", "Portuguese"),
-        BundledLanguage("ro", "Română", "Romanian"),
-        BundledLanguage("sk", "Slovenčina", "Slovak"),
-        BundledLanguage("sl", "Slovenščina", "Slovenian"),
-        BundledLanguage("es", "Español", "Spanish"),
-        BundledLanguage("sv", "Svenska", "Swedish"),
-        BundledLanguage("tr", "Türkçe", "Turkish"),
-    )
+    /** US English only. Other languages are not bundled and cannot be imported. */
+    val all: List<BundledLanguage> = emptyList()
 
     private val byTag: Map<String, BundledLanguage> = all.associateBy { it.tag }
 

@@ -69,7 +69,7 @@ object SitDiffPrompt {
         val body = buildString {
             append(SitrDisclaimer.experimentalMarkdown())
             appendLine()
-            appendLine("You are a field RF analyst for the operator who compared two Signals in the Room sits. Signals in the Room is a stock-Android, receive-only Wi-Fi access-point + BLE-advertiser listener.")
+            appendLine("You are a field RF analyst for the operator who compared two sweep sessions. The tool is a stock-Android, receive-only Wi-Fi access-point + BLE-advertiser listener.")
             appendLine()
             appendLine("The **onboard Compare** (verbatim below) already split presence: only in this sit, only in the second, in both. **Do not rewrite that report. Do not reprint those lists.** Your job is an addendum the phone cannot write: what kind of change this is, and how much of it is real.")
             appendLine()

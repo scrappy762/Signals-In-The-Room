@@ -2153,7 +2153,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief")
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "fieldwatch-sit-compare-$stamp.txt")
+                val file = File(dir, "Mobile-TSCM-Sweep-compare-$stamp.txt")
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     doc.writePlainText(file) { frac ->
@@ -2195,7 +2195,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief").apply { mkdirs() }
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "fieldwatch-sit-compare-$stamp.pdf")
+                val file = File(dir, "Mobile-TSCM-Sweep-compare-$stamp.pdf")
                 val tiles = pathTilesForFigure(doc.pathFigure)
                 val extraTiles = doc.extraFigures.map { pathTilesForFigure(it) }
                 publishExport(0.38f, laying)
@@ -3105,7 +3105,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestedSignaturesName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
             .format(java.util.Date())
-        return "fieldwatch-signatures-$stamp.rsi"
+        return "Mobile-TSCM-Sweep-signatures-$stamp.rsi"
     }
 
     private fun signaturePackJson(): String {
@@ -3453,7 +3453,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun suggestedSettingsName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US)
             .format(java.util.Date())
-        return "fieldwatch-settings-$stamp.json"
+        return "Mobile-TSCM-Sweep-settings-$stamp.json"
     }
 
     private fun settingsPackJson(): String {
@@ -4154,7 +4154,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief").apply { mkdirs() }
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "fieldwatch-debrief-$stamp.pdf")
+                val file = File(dir, "Mobile-TSCM-Sweep-report-$stamp.pdf")
                 val tiles = pathTilesForFigure(doc.pathFigure)
                 val extraTiles = doc.extraFigures.map { pathTilesForFigure(it) }
                 publishExport(0.38f, laying)
@@ -4191,7 +4191,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 val dir = File(app.cacheDir, "debrief")
                 val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
                     .format(java.util.Date())
-                val file = File(dir, "fieldwatch-debrief-$stamp.txt")
+                val file = File(dir, "Mobile-TSCM-Sweep-report-$stamp.txt")
                 withContext(Dispatchers.IO) {
                     dir.mkdirs()
                     doc.writePlainText(file) { frac ->
@@ -4247,7 +4247,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun debriefSubject(doc: DebriefDoc): String =
-        if (doc.heading.startsWith("SIGNALS IN THE ROOM SIT")) doc.heading else LanguageText.text("ui.fieldwatch.field.debrief.last")
+        if (doc.heading.startsWith("MOBILE TSCM SWEEP")) doc.heading else LanguageText.text("ui.fieldwatch.field.debrief.last")
 
     /** [roof] leaves room for the text file or the PDF that follows this build. */
     private suspend fun fieldDebriefDoc(roof: Float): DebriefDoc {

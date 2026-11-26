@@ -186,7 +186,7 @@ class SitTest {
         )
         assertTrue(doc.heading.contains("lot"))
         assertTrue(doc.windowLine.contains("sit lot"))
-        assertTrue(doc.disclaimer.contains("named sit"))
+        assertTrue(doc.disclaimer.contains("named session"))
         assertFalse(doc.windowLine.contains("last 15 minutes"))
     }
 
@@ -537,7 +537,7 @@ class SitTest {
             settings = AppSettings(tagLocation = false),
             operatorPath = emptyList(),
         )
-        assertEquals("SIGNALS IN THE ROOM FIELD DEBRIEF", doc.heading)
+        assertEquals("MOBILE TSCM SWEEP REPORT", doc.heading)
         assertTrue(doc.windowLine.contains("last 15 minutes"))
     }
 

@@ -285,7 +285,7 @@ object SitDiff {
             takeaway = compareTakeaway(onlyThis.size, onlySecond.size, both.size, mineCount(thisSit, second)),
             sections = sections,
             extraAttention = extraHits,
-            heading = "SIGNALS IN THE ROOM SIT COMPARE",
+            heading = "MOBILE TSCM SWEEP COMPARE",
             pdfKicker = "SIT COMPARE",
             pdfTitle = "Sit compare",
             pathFigure = figure,
