@@ -1669,7 +1669,6 @@ private fun SettingsTopicList(
     fun onOff(on: Boolean) = if (on) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label")
     val rows: List<Pair<SettingsTopic, String>> = listOf(
         SettingsTopic.APPEARANCE to "${LanguageText.text("ui.night.mode")} ${onOff(settings.nightMode)} · ${LanguageText.text("ui.privacy.label")} ${onOff(settings.demoMode)}",
-        SettingsTopic.LANGUAGE to languageName,
         SettingsTopic.SCANNING to "$scanLabel · ${LanguageText.text("ui.battery.protection")} ${onOff(settings.batteryFloor)}",
         SettingsTopic.WATCHLIST to onOff(settings.alertsEnabled),
         SettingsTopic.LOCATION to "GPS ${onOff(settings.tagLocation)} · ${LanguageText.text("ui.places.label")} ${onOff(settings.placeWatch)}",

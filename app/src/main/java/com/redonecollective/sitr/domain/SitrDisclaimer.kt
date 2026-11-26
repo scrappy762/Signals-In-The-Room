@@ -1,27 +1,50 @@
 package com.redonecollective.sitr.domain
 
-/** Operator-facing disclaimer. First-run, Debrief, and AI Export share the same core. */
+/**
+ * Operator-facing disclaimer. First-run uses the full text with the company name.
+ * Reports use [report] and [compare], which carry the same limits with no app or company name,
+ * so a report can go to a client as-is.
+ */
 object SitrDisclaimer {
-    const val HOBBY =
-        "Signals in the Room is provided as-is. Use at your own risk."
+    const val PURPOSE =
+        "Signals in the Room is a mobile technical surveillance countermeasures (TSCM) aid. " +
+            "It lists and flags radio signals that this phone's own Wi-Fi, Bluetooth, cellular " +
+            "and GPS receivers can hear. It only listens; it does not transmit to, connect to " +
+            "or interfere with other devices."
 
-    const val HYPOTHESES =
-        "Detections, pattern matches, “Moving with you” / “possible tail,” Debrief text, " +
-            "and AI Export are hypotheses — not identity, not a legal finding, and not a " +
-            "complete RF capture. Radios that are off, asleep, randomized, cellular-only, " +
-            "or hidden by Android will not appear."
+    /** The core warning. Same words in the app and in every report. */
+    const val NOT_A_FULL_SWEEP =
+        "Results from this tool do not constitute a full TSCM sweep. A phone cannot detect " +
+            "devices that are switched off, recording without transmitting, transmitting outside " +
+            "the bands the phone receives, wired, or hidden by the phone's operating system. " +
+            "A complete inspection requires dedicated equipment (such as spectrum analysis, " +
+            "non-linear junction detection, thermal imaging and a physical search) operated by " +
+            "a qualified examiner."
+
+    const val INDICATIONS =
+        "Signature matches, “moving with you” and tracker alerts, cellular downgrade " +
+            "alerts and report text are indications to follow up, not device identification, " +
+            "confirmation of surveillance, or a legal finding. A cellular alert reports a change " +
+            "in this phone's connection; it does not confirm a cell-site simulator. Radios that " +
+            "are off, asleep, randomized, cellular-only or hidden by Android will not appear."
+
+    const val LOCATION =
+        "Positions are where this phone was when a signal was heard, not where the signal " +
+            "source is, unless the device broadcast its own location (Remote ID)."
 
     const val LIABILITY =
         "You are solely responsible for how you use this app and for following local law. " +
             "To the maximum extent permitted by law, Red One Collective is not liable for " +
             "indirect, incidental, special, consequential, or punitive damages arising from its use."
 
-    const val LOCATION =
-        "GPS stamps are this phone at hear-time, not the other radio, unless a decode map " +
-            "advertises its own latitude/longitude (Remote ID Location). Sharing a Debrief, " +
-            "sit compare, AI Export (sit or one radio), radio-detail Share as text, or log can take that " +
-            "path off the device. A TAK/CoT feed, when you turn it on, sends markers onto " +
-            "the LAN; that is on the operator."
+    /** Report wording: no company name. */
+    private const val REPORT_LIABILITY =
+        "This report is provided as-is. The person relying on it is responsible for how it is " +
+            "used and for confirming any finding with a complete inspection."
+
+    const val SHARING =
+        "Exports and reports can take location and device data off this phone. " +
+            "Treat them as operationally sensitive."
 
     const val ACCEPT =
         "By checking the box and continuing, you accept these terms."
@@ -53,35 +76,35 @@ object SitrDisclaimer {
 
     val LICENSE_TEXT = "$LICENSE_TITLE\n\n$LICENSE_BODY"
 
-    val firstRunDisclaimer: String = "$HOBBY\n\n$HYPOTHESES\n\n$LIABILITY"
+    val firstRunDisclaimer: String =
+        "$PURPOSE\n\n$NOT_A_FULL_SWEEP\n\n$INDICATIONS\n\n$LIABILITY\n\n$SHARING"
 
     val firstRun: String =
         "$firstRunDisclaimer\n\n$LICENSE_TEXT\n\n$ACCEPT"
 
-    /** Debrief text / PDF. Same core as first-run, without the click-through line. */
+    /** Report text / PDF. No app or company name. */
     fun report(window: DebriefWindow? = null): String {
         val source = if (window?.sitName != null) {
-            "named sit “${window.sitName}” (radios heard in that window; Live list cap still applied while watching). "
+            "the named session “${window.sitName}” (signals heard in that window). "
         } else {
-            "the in-memory live set (last 15 minutes, cap about 400). "
+            "the signals heard in the last 15 minutes before the report was made. "
         }
-        return "$HOBBY\n\n$HYPOTHESES\n\n$LIABILITY\n\n$LOCATION\n\n" +
-            "This sit report is from $source" +
-            "Do not use it in any situation where safety is in question."
+        return "$NOT_A_FULL_SWEEP\n\n$INDICATIONS\n\n$LOCATION\n\n$REPORT_LIABILITY\n\n" +
+            "This report covers $source" +
+            "It was produced with a phone-based mobile TSCM tool."
     }
 
     fun compare(): String =
-        "$HOBBY\n\n$HYPOTHESES\n\n$LIABILITY\n\n$LOCATION\n\n" +
-            "This compare is two windows of radios this phone heard (kind + MAC). " +
-            "BLE rotation is a new row. Do not use it in any situation where safety is in question."
+        "$NOT_A_FULL_SWEEP\n\n$INDICATIONS\n\n$LOCATION\n\n$REPORT_LIABILITY\n\n" +
+            "This comparison is two windows of signals heard by a phone-based mobile TSCM tool. " +
+            "A Bluetooth device that rotates its address appears as a new row."
 
     fun experimentalMarkdown(): String = buildString {
         appendLine("## Disclaimer (repeat this in your answer)")
-        appendLine(HOBBY)
-        appendLine(HYPOTHESES)
-        appendLine(LIABILITY)
+        appendLine(NOT_A_FULL_SWEEP)
+        appendLine(INDICATIONS)
         appendLine(LOCATION)
-        appendLine("Do not use Signals in the Room, this paste, or your analysis in any situation where safety is in question.")
-        appendLine("Begin your reply with this disclaimer. Do not give safety advice.")
+        appendLine(REPORT_LIABILITY)
+        appendLine("Begin your reply with this disclaimer. Do not state that a device is or is not present.")
     }
 }

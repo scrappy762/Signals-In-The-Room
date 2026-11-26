@@ -1508,7 +1508,7 @@ data class AppSettings(
     /**
      * Ask for Wi-Fi AP scans faster than the stock ~30 s cadence.
      * Only takes effect while Android Wi-Fi scan throttling is off
-     * (Developer options). Signals in the Room cannot flip that OS switch.
+     * (Developer options). The phone cannot flip that OS switch.
      */
     val wifiFastScan: Boolean = false,
     /** Hunt-page geiger tick. Off by default. Not the watchlist chirp. */

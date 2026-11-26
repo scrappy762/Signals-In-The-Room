@@ -245,26 +245,11 @@ object LanguagePack {
      * Bundled file for this phone language, or null when the phone stays on the compiled English.
      * Does not change the Android locale.
      */
-    fun bundledTag(locale: Locale): String? {
-        val lang = locale.language.lowercase(Locale.US)
-        val country = locale.country.uppercase(Locale.US)
-        if (lang == "sr" && country == "ME") return "hr"
-        if (lang == "cnr") return "hr"
-        if (lang == "sr" || lang == "lb" || lang == "en" || lang.isEmpty()) return null
-        return when (lang) {
-            "sq", "bg", "hr", "cs", "da", "nl", "et", "fi", "fr", "de", "el", "hu", "is", "it",
-            "lv", "lt", "mk", "pl", "pt", "ro", "sk", "sl", "es", "sv", "tr",
-            -> lang
-            "nb", "nn", "no" -> "nb"
-            else -> null
-        }
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun bundledTag(locale: Locale): String? = null
 
-    fun showImportDoor(locale: Locale, dismissed: Boolean, packLoaded: Boolean): Boolean {
-        if (dismissed || packLoaded) return false
-        if (locale.language.equals("en", ignoreCase = true)) return false
-        return bundledTag(locale) == null
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun showImportDoor(locale: Locale, dismissed: Boolean, packLoaded: Boolean): Boolean = false
 
     fun fill(template: String, values: Map<String, String>): String {
         val needed = placeholderNames(template)
