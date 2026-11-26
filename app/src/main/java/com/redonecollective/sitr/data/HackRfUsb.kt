@@ -6,9 +6,11 @@ import android.hardware.usb.UsbDeviceConnection
 import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
+import android.hardware.usb.UsbRequest
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.TimeoutException
 
 /**
  * 1 MHz – 6 GHz receiver (HackRF One and compatible) over Android's USB host API.
@@ -58,13 +60,19 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
             return lna to vga
         }
 
-        private const val TIMEOUT_MS = 1_000
-        private const val CHUNK = 64 * 1024
+        private const val TIMEOUT_MS = 1_000L
+        /** Same request size and depth RF Analyzer uses, so the receiver always has somewhere to send. */
+        private const val REQUEST_BYTES = 16 * 1024
+        private const val REQUESTS = 16
     }
 
     private var conn: UsbDeviceConnection? = null
     private var iface: UsbInterface? = null
     private var bulkIn: UsbEndpoint? = null
+    private val requests = ArrayList<UsbRequest>()
+    /** Completed request being copied out, and its buffer. */
+    private var current: UsbRequest? = null
+    private var currentBuf: ByteBuffer? = null
 
     override var name: String = "HackRF"
         private set
@@ -105,9 +113,40 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
         control(REQ_AMP_ENABLE, 0)
     }
 
-    /** Start streaming samples. Call after sample rate, frequency and gain are set. */
+    /**
+     * Start streaming samples. Call after sample rate, frequency and gain are set.
+     * Queues [REQUESTS] reads up front and keeps them queued while reading.
+     */
     @Throws(IOException::class)
-    fun startReceive() = control(REQ_SET_TRANSCEIVER_MODE, MODE_RECEIVE)
+    fun startReceive() {
+        val c = conn ?: throw IOException("Not connected")
+        val ep = bulkIn ?: throw IOException("Not connected")
+        stopRequests()
+        control(REQ_SET_TRANSCEIVER_MODE, MODE_RECEIVE)
+        repeat(REQUESTS) {
+            val r = UsbRequest()
+            if (!r.initialize(c, ep)) throw IOException("Could not set up USB reads.")
+            val b = ByteBuffer.allocateDirect(REQUEST_BYTES)
+            r.clientData = b
+            if (!r.queue(b)) throw IOException("Could not queue USB reads.")
+            requests += r
+        }
+    }
+
+    private fun requeue(r: UsbRequest, b: ByteBuffer) {
+        b.clear()
+        r.queue(b)
+    }
+
+    private fun stopRequests() {
+        for (r in requests) {
+            runCatching { r.cancel() }
+            runCatching { r.close() }
+        }
+        requests.clear()
+        current = null
+        currentBuf = null
+    }
 
     override fun setSampleRate(rate: Int) {
         val data = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(rate).putInt(1).array()
@@ -133,24 +172,56 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
 
     override fun readFully(buf: ByteArray, len: Int) {
         val c = conn ?: throw IOException("Not connected")
-        val ep = bulkIn ?: throw IOException("Not connected")
+        if (requests.isEmpty()) startReceive()
         var off = 0
         var misses = 0
         while (off < len) {
-            val n = c.bulkTransfer(ep, buf, off, minOf(CHUNK, len - off), TIMEOUT_MS)
-            if (n < 0) {
-                if (++misses >= 3) throw IOException("The USB receiver stopped sending samples.")
+            val b = currentBuf
+            val r = current
+            if (b != null && r != null && b.hasRemaining()) {
+                val n = minOf(b.remaining(), len - off)
+                b.get(buf, off, n)
+                off += n
+                if (!b.hasRemaining()) {
+                    requeue(r, b)
+                    current = null
+                    currentBuf = null
+                }
+                continue
+            }
+            val done = try {
+                c.requestWait(TIMEOUT_MS)
+            } catch (_: TimeoutException) {
+                null
+            }
+            if (done == null) {
+                if (++misses >= 3) {
+                    // One recovery attempt: restart the stream, as unplug/replug would.
+                    if (misses == 3) {
+                        runCatching { startReceive() }
+                        continue
+                    }
+                    throw IOException("The USB receiver stopped sending samples.")
+                }
                 continue
             }
             misses = 0
-            off += n
+            val db = done.clientData as? ByteBuffer ?: continue
+            db.flip()
+            if (!db.hasRemaining()) {
+                requeue(done, db)
+                continue
+            }
+            current = done
+            currentBuf = db
         }
     }
 
     override fun close() {
         val c = conn
+        stopRequests()
         if (c != null) {
-            runCatching { c.controlTransfer(OUT, REQ_SET_TRANSCEIVER_MODE, MODE_OFF, 0, null, 0, TIMEOUT_MS) }
+            runCatching { c.controlTransfer(OUT, REQ_SET_TRANSCEIVER_MODE, MODE_OFF, 0, null, 0, TIMEOUT_MS.toInt()) }
             iface?.let { runCatching { c.releaseInterface(it) } }
             runCatching { c.close() }
         }
@@ -162,7 +233,7 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
     @Throws(IOException::class)
     private fun control(request: Int, value: Int, index: Int = 0) {
         val c = conn ?: throw IOException("Not connected")
-        if (c.controlTransfer(OUT, request, value, index, null, 0, TIMEOUT_MS) < 0) {
+        if (c.controlTransfer(OUT, request, value, index, null, 0, TIMEOUT_MS.toInt()) < 0) {
             throw IOException("The USB receiver did not accept a setting.")
         }
     }
@@ -170,7 +241,7 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
     @Throws(IOException::class)
     private fun controlOut(request: Int, value: Int, index: Int, data: ByteArray) {
         val c = conn ?: throw IOException("Not connected")
-        if (c.controlTransfer(OUT, request, value, index, data, data.size, TIMEOUT_MS) != data.size) {
+        if (c.controlTransfer(OUT, request, value, index, data, data.size, TIMEOUT_MS.toInt()) != data.size) {
             throw IOException("The USB receiver did not accept a setting.")
         }
     }
@@ -179,7 +250,7 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
     private fun readByte(request: Int, value: Int = 0, index: Int = 0): Int {
         val c = conn ?: throw IOException("Not connected")
         val b = ByteArray(1)
-        if (c.controlTransfer(IN, request, value, index, b, 1, TIMEOUT_MS) != 1) {
+        if (c.controlTransfer(IN, request, value, index, b, 1, TIMEOUT_MS.toInt()) != 1) {
             throw IOException("The USB receiver did not answer.")
         }
         return b[0].toInt() and 0xFF
