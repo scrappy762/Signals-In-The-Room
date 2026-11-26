@@ -92,6 +92,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -163,6 +164,7 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
     val language by vm.language.collectAsStateWithLifecycle()
     val languageRev by LanguageText.revision.collectAsStateWithLifecycle()
     val operatingMode by vm.mode.collectAsStateWithLifecycle()
+    var splashDone by rememberSaveable { mutableStateOf(false) }
     val importLanguage = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(vm::importLanguageFromUri) }
@@ -171,7 +173,9 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
         nightMode = state.settings.nightMode,
     ) {
         if (languageRev >= 0) {
-            if (language.snap.showDoor) {
+            if (!splashDone) {
+                SplashScreen(onDone = { splashDone = true })
+            } else if (language.snap.showDoor) {
                 LanguageDoor(
                     onImport = { importLanguage.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     onEnglish = vm::dismissLanguageDoor,
