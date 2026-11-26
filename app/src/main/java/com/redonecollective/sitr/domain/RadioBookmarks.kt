@@ -29,7 +29,7 @@ object RadioBookmarks {
     fun clipNotes(text: String): String = text.trim().take(MAX_NOTES)
 
     fun observerNotesHint(): String =
-        "Pinned to this MAC. Shows on Debrief, Compare, Path, and AI Export. Does not turn Alert on."
+        "Pinned to this MAC. Shows on Debrief, Compare, Path, and Smart Summary. Does not turn Alert on."
 
     fun watchedFleetIds(watchlist: List<WatchTarget>): Set<String> =
         watchlist.mapNotNull { row ->

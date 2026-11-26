@@ -1122,6 +1122,7 @@ class SitrApp : Application() {
                     watch = settings.cellWatch,
                     warnNew = settings.cellWarnNew,
                     warnDrop = settings.cellWarnDrop,
+                    anyTwoG = settings.cellWarnAnyTwoG,
                     learnDays = settings.cellLearnDays,
                 ),
                 now,

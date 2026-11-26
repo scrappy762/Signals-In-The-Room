@@ -1,0 +1,103 @@
+package com.redonecollective.sitr.domain.sdr
+
+import com.redonecollective.sitr.domain.TscmFrequencyPlan
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+class SdrSweepTest {
+    private val n = SdrSweep.FFT_SIZE
+
+    /** Unsigned 8-bit I/Q frames holding one tone [offsetHz] from centre, plus a little noise. */
+    private fun tone(offsetHz: Double, frames: Int, amp: Double = 0.5): ByteArray {
+        val rnd = java.util.Random(7)
+        val out = ByteArray(n * 2 * frames)
+        for (k in 0 until n * frames) {
+            val ph = 2 * PI * offsetHz * k / SdrSweep.SAMPLE_RATE
+            val i = amp * cos(ph) + rnd.nextGaussian() * 0.01
+            val q = amp * sin(ph) + rnd.nextGaussian() * 0.01
+            out[2 * k] = (127.5 + 127.5 * i).roundToInt().coerceIn(0, 255).toByte()
+            out[2 * k + 1] = (127.5 + 127.5 * q).roundToInt().coerceIn(0, 255).toByte()
+        }
+        return out
+    }
+
+    private fun spectrum(offsetHz: Double): FloatArray {
+        val fft = Fft(n)
+        val frames = 4
+        val iq = tone(offsetHz, frames)
+        val acc = DoubleArray(n)
+        for (f in 0 until frames) fft.accumulate(iq, f * n * 2, acc)
+        return fft.toDb(acc, frames)
+    }
+
+    @Test
+    fun fftPutsAToneInTheRightBin() {
+        val db = spectrum(300_000.0)
+        val peak = db.indices.maxByOrNull { db[it] }!!
+        val hz = SdrSweep.binHz(433_000_000L, peak)
+        assertTrue("got $hz", abs(hz - 433_300_000L) <= SdrSweep.BIN_HZ * 1.5)
+    }
+
+    @Test
+    fun peaksFindTheToneAndIgnoreTheFloor() {
+        val db = spectrum(-450_000.0)
+        val peaks = SdrSweep.peaks(162_000_000L, db, snrDb = 10f)
+        assertEquals(1, peaks.size)
+        assertTrue(abs(peaks[0].hz - 161_550_000L) <= SdrSweep.BIN_HZ * 1.5)
+        assertTrue(peaks[0].snrDb > 20f)
+    }
+
+    @Test
+    fun stepsCoverTheSpanWithoutGaps() {
+        val steps = SdrSweep.steps(listOf(400_000_000L to 434_000_000L))
+        assertEquals(17, steps.size)
+        assertEquals(401_000_000L, steps.first())
+        for ((a, b) in steps.zipWithNext()) assertEquals(SdrSweep.STEP_HZ, b - a)
+        val full = SdrSweep.steps(SdrSweep.Preset.FULL.spans(TscmFrequencyPlan.Sdr.RANGE_24M_1_7G))
+        assertTrue(full.size in 860..880)
+    }
+
+    @Test
+    fun mergeAndBaselineCompare() {
+        val p1 = SdrSweep.Peak(433_920_000L, -40f, -80f, 10_000)
+        val p2 = SdrSweep.Peak(433_925_000L, -35f, -80f, 10_000)
+        val merged = SdrSweep.merge(SdrSweep.merge(emptyList(), listOf(p1), 1L), listOf(p2), 2L)
+        assertEquals(1, merged.size)
+        assertEquals(433_925_000L, merged[0].hz)
+        assertEquals(2, merged[0].hits)
+        val baseline = listOf(merged[0].copy(peakDb = -60f))
+        val room = SdrSweep.merge(merged, listOf(SdrSweep.Peak(171_845_000L, -50f, -85f, 5_000)), 3L)
+        val compared = SdrSweep.compare(room, baseline)
+        assertEquals(SdrSweep.Versus.STRONGER, compared.first { it.hz == 433_925_000L }.versus)
+        assertEquals(SdrSweep.Versus.NEW, compared.first { it.hz == 171_845_000L }.versus)
+    }
+
+    @Test
+    fun classifyRanksAListedHotChannelOverASpur() {
+        val bodyWire = SdrSweep.Detection(171_845_000L, -50f, -80f, 0, 0, 3, 5_000, SdrSweep.Versus.NEW)
+        val spur = SdrSweep.Detection(SdrSweep.CRYSTAL_HZ * 10, -50f, -80f, 0, 0, 3, 5_000)
+        val vb = SdrSweep.classify(bodyWire)
+        val vs = SdrSweep.classify(spur)
+        assertTrue(vb.listed.isNotEmpty())
+        assertTrue(vb.hottest)
+        assertTrue(vs.spur)
+        assertTrue(vb.score > vs.score)
+        assertTrue(vb.notes().contains("listed channel"))
+        assertFalse(SdrSweep.isCrystalSpur(433_920_000L))
+    }
+
+    @Test
+    fun csvHasAHeaderAndQuotesNotes() {
+        val d = SdrSweep.Detection(433_920_000L, -40f, -80f, 1, 2, 2, 10_000)
+        val csv = SdrSweep.csv(listOf(d), baselineSet = false).lines()
+        assertTrue(csv[0].startsWith("frequency_mhz,"))
+        assertTrue(csv[1].startsWith("433.9200,"))
+    }
+}

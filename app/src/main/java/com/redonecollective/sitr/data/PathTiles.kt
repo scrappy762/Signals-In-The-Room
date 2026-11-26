@@ -25,8 +25,6 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.absoluteValue
@@ -263,16 +261,15 @@ object PathTiles {
         onTile: (suspend (Tile) -> Unit)? = null,
         allowNetwork: Boolean = true,
     ): Batch {
-        val blocked = blockedKey(basemap, mapKey)
-        if (blocked != null) return Batch(problem = blocked)
+        // Offline-only: pictures come from the imported MBTiles file. No file, no map.
+        if (OfflineMap.info(context) == null) return Batch()
         val plan = when (val planned = planFor(south, north, west, east, forPrint, basemap)) {
             Plan.None -> return Batch()
             Plan.ZoomIn -> return Batch(zoomIn = true)
             is Plan.Ready -> planned.plan
         }
-        val active = MapOverlay.ordered(overlays).filter { overlay ->
-            overlaySource(plan.z, 0, 0, overlay.basemap.maxZoom, overlay.basemap.minZoom) != null
-        }
+        // Online overlays (FAA, USGS) are not available offline.
+        val active = emptyList<MapOverlay>()
         val gate = Semaphore(4)
         val built = coroutineScope {
             plan.tiles.map { (x, y) ->
@@ -406,10 +403,11 @@ object PathTiles {
         val midLat = (south + north) / 2.0
         val spanM = com.redonecollective.sitr.domain.Geo.meters(south, west, north, east).coerceAtLeast(40.0)
         val cap = if (forPrint) PRINT_TILE_CAP else SCREEN_TILE_CAP
-        val maxZ = minOf(if (forPrint) PRINT_MAX_Z else SCREEN_MAX_Z, basemap.maxZoom)
+        val maxZ = minOf(if (forPrint) PRINT_MAX_Z else SCREEN_MAX_Z, OfflineMap.maxZoomOr(basemap.maxZoom))
         val ideal = idealZoom(spanM, midLat) + if (forPrint) 2 else 0
-        if (ideal < basemap.minZoom) return Plan.ZoomIn
-        val floor = maxOf(8, basemap.minZoom)
+        val minZ = OfflineMap.minZoomOr(basemap.minZoom)
+        if (ideal < minZ) return Plan.ZoomIn
+        val floor = maxOf(8, minZ)
         if (maxZ < floor) return Plan.ZoomIn
         var z = ideal.coerceIn(floor, maxZ)
         var tiles = tileBox(south, north, west, east, z)
@@ -575,6 +573,8 @@ object PathTiles {
         return out
     }
 
+    /** One picture from the offline map file. The online providers are not used. */
+    @Suppress("UNUSED_PARAMETER")
     private fun tileBitmap(
         context: Context,
         cacheName: String,
@@ -585,69 +585,10 @@ object PathTiles {
         mapKey: String?,
         allowNetwork: Boolean = true,
     ): Fetch {
-        val file = tileFile(context, cacheName, z, x, y)
-        if (file.isFile && file.length() > 64) {
-            val cached = BitmapFactory.decodeFile(file.absolutePath)
-            if (cached != null) return Fetch.Picture(cached)
-            file.delete()
-        }
-        if (!allowNetwork) return Fetch.Failed
-        val address = MapTileUrl.build(basemap, z, x, y, mapKey) ?: return Fetch.Failed
-        val token = if (basemap.needsKey) MapKey.accept(mapKey).orEmpty() else ""
-        return fetchTile(address, token, basemap, file, hopsLeft = 2)
-    }
-
-    private fun fetchTile(
-        address: String,
-        token: String,
-        basemap: MapBasemap,
-        file: File,
-        hopsLeft: Int,
-    ): Fetch {
-        val conn = (URL(address).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 4000
-            readTimeout = 4000
-            instanceFollowRedirects = token.isEmpty()
-            setRequestProperty(
-                "User-Agent",
-                "Fieldwatch/${com.redonecollective.sitr.BuildConfig.VERSION_NAME} (https://github.com/OffGridPete/Fieldwatch)",
-            )
-        }
-        return try {
-            val code = conn.responseCode
-            if (token.isNotEmpty() && code in 300..399) {
-                if (hopsLeft <= 0) return Fetch.Failed
-                val loc = conn.getHeaderField("Location") ?: return Fetch.Failed
-                val next = runCatching { URL(URL(address), loc).toString() }.getOrNull() ?: return Fetch.Failed
-                if (!MapTileUrl.allowsRedirect(basemap, next, token)) return Fetch.Failed
-                conn.disconnect()
-                return fetchTile(next, token, basemap, file, hopsLeft - 1)
-            }
-            if (code == 401 || code == 403 || code == 498 || code == 499) {
-                return if (token.isNotEmpty()) Fetch.Rejected else Fetch.Failed
-            }
-            if (code != 200) return Fetch.Failed
-            if (conn.contentLengthLong > MAX_TILE_BYTES) return Fetch.Failed
-            val bytes = conn.inputStream.use { stream ->
-                val buf = ByteArrayOutputStream()
-                val tmp = ByteArray(8192)
-                while (true) {
-                    val n = stream.read(tmp)
-                    if (n < 0) break
-                    if (buf.size() + n > MAX_TILE_BYTES) return Fetch.Failed
-                    buf.write(tmp, 0, n)
-                }
-                buf.toByteArray()
-            }
-            if (bytes.size < 64) return Fetch.Failed
-            val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return Fetch.Failed
-            runCatching { file.writeBytes(bytes) }
-            Fetch.Picture(bitmap)
-        } catch (_: Exception) {
-            Fetch.Failed
-        } finally {
-            conn.disconnect()
-        }
+        val bytes = OfflineMap.tile(context, z, x, y) ?: return Fetch.Failed
+        if (bytes.size < 64) return Fetch.Failed
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return Fetch.Failed
+        return Fetch.Picture(bitmap)
     }
 
     private const val MAX_TILE_BYTES = 2_000_000

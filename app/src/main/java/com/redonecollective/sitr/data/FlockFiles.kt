@@ -1,6 +1,5 @@
 package com.redonecollective.sitr.data
 
-import com.redonecollective.sitr.BuildConfig
 import com.redonecollective.sitr.domain.FlockApproach
 import com.redonecollective.sitr.domain.FlockCamera
 import com.redonecollective.sitr.domain.FlockParseException
@@ -15,13 +14,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStreamReader
-import java.net.HttpURLConnection
-import java.net.SocketException
-import java.net.SocketTimeoutException
-import java.net.URL
-import java.net.UnknownHostException
 import java.util.zip.GZIPInputStream
-import javax.net.ssl.SSLException
 
 /**
  * One downloaded list. Plate readers and the other sensors are separate files.
@@ -97,11 +90,8 @@ object FlockFiles {
         data class Failed(val reason: Reason, val code: Int = 0) : Fetch()
     }
 
-    fun failReason(error: Exception): Reason = when (error) {
-        is SSLException -> Reason.TRUST
-        is UnknownHostException, is SocketTimeoutException, is SocketException -> Reason.REACH
-        else -> Reason.OTHER
-    }
+    @Suppress("UNUSED_PARAMETER")
+    fun failReason(error: Exception): Reason = Reason.READ
 
     fun file(dir: File, list: SensorList = SensorList.PLATES): File = File(dir, list.fileName)
 
@@ -163,108 +153,29 @@ object FlockFiles {
         return install(dir, cameras, etag, savedAt, list)
     }
 
-    fun probe(dir: File, list: SensorList = SensorList.PLATES): Probe {
-        if (list.url.isBlank()) return Probe.Failed(Reason.OTHER)
-        val saved = peek(dir, list)?.etag.orEmpty()
-        var conn: HttpURLConnection? = null
-        return try {
-            val connection = open(list, "HEAD", ifNoneMatch = null)
-            conn = connection
-            val code = connection.responseCode
-            if (code == 304) return Probe.Same
-            if (code != 200) return Probe.Failed(Reason.SERVER, code)
-            val remote = connection.getHeaderField("ETag").orEmpty()
-            if (saved.isNotEmpty() && remote.isNotEmpty() && remote == saved) Probe.Same else Probe.Changed
-        } catch (e: CancellationException) {
-            throw e
-        } catch (error: Exception) {
-            Probe.Failed(failReason(error))
-        } finally {
-            conn?.disconnect()
-        }
-    }
+    /** Offline-only: lists are imported from files, never checked online. */
+    @Suppress("UNUSED_PARAMETER")
+    fun probe(dir: File, list: SensorList = SensorList.PLATES): Probe = Probe.Failed(Reason.REACH)
 
+    /** Offline-only: no download. Use [importFile]. */
+    @Suppress("UNUSED_PARAMETER")
     fun download(
         dir: File,
         list: SensorList = SensorList.PLATES,
         onPercent: (Int) -> Unit,
-    ): Fetch {
-        if (list.url.isBlank()) return Fetch.Failed(Reason.OTHER)
-        val header = peek(dir, list)
-        // Version 1 of the plate file saved Flock only. Skip If-None-Match so that list is fetched again.
-        val savedEtag = header?.etag?.takeIf {
-            it.isNotEmpty() && (!list.refillFlockOnly || header.version >= ALL_PLATES)
-        }
-        var conn: HttpURLConnection? = null
-        val tmp = File(dir, "${list.fileName}.download")
-        return try {
-            tmp.delete()
-            val connection = open(list, "GET", savedEtag)
-            conn = connection
-            val code = connection.responseCode
-            if (code == 304) return Fetch.Current
-            if (code != 200) return Fetch.Failed(Reason.SERVER, code)
-            val length = connection.contentLengthLong
-            if (length > MAX_BYTES) return Fetch.Failed(Reason.LARGE)
-            val need = if (length > 0L) length else list.expectedBytes
-            val room = dir.usableSpace
-            if (room > 0L && room < need + 8L * 1024L * 1024L) return Fetch.Failed(Reason.SPACE)
-            val total = if (length > 0L) length else list.expectedBytes
-            if (total <= 0L) return Fetch.Failed(Reason.EMPTY)
-            var read = 0L
-            var lastPct = -1
-            connection.inputStream.use { input ->
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(256 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        read += n
-                        if (read > MAX_BYTES) return Fetch.Failed(Reason.LARGE)
-                        out.write(buf, 0, n)
-                        val pct = ((read * 100L) / total).toInt().coerceIn(0, 99)
-                        if (pct != lastPct) {
-                            lastPct = pct
-                            runCatching { onPercent(pct) }
-                        }
-                    }
-                }
-            }
-            runCatching { onPercent(100) }
-            val etag = connection.getHeaderField("ETag").orEmpty().ifEmpty { savedEtag.orEmpty() }
-            val savedAt = System.currentTimeMillis()
-            val plates = try {
-                parseFile(tmp)
-            } catch (_: Exception) {
-                return Fetch.Failed(Reason.READ)
-            }
-            if (plates.isEmpty()) return Fetch.Failed(Reason.EMPTY)
-            if (plates.size < FlockApproach.MIN_COUNT) return Fetch.Failed(Reason.READ)
-            if (!install(dir, plates, etag, savedAt, list)) return Fetch.Failed(Reason.SAVE)
-            runCatching { onPercent(100) }
-            Fetch.Saved(savedAt)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (error: Exception) {
-            Fetch.Failed(failReason(error))
-        } finally {
-            tmp.delete()
-            conn?.disconnect()
-        }
-    }
+    ): Fetch = Fetch.Failed(Reason.REACH)
 
-    private fun open(list: SensorList, method: String, ifNoneMatch: String?): HttpURLConnection {
-        return (URL(list.url).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            requestMethod = method
-            setRequestProperty("Accept", "application/geo+json, application/json, application/gzip")
-            setRequestProperty(
-                "User-Agent",
-                "Fieldwatch/${BuildConfig.VERSION_NAME} (https://github.com/OffGridPete/Fieldwatch)",
-            )
-            if (!ifNoneMatch.isNullOrEmpty()) setRequestProperty("If-None-Match", ifNoneMatch)
+    /**
+     * Import a camera list the operator copied onto the phone (GeoJSON, plain or .gz).
+     * A bad or short file leaves the saved list alone.
+     */
+    fun importFile(dir: File, bytes: ByteArray, list: SensorList, savedAt: Long = System.currentTimeMillis()): Fetch {
+        if (bytes.isEmpty()) return Fetch.Failed(Reason.EMPTY)
+        if (bytes.size > MAX_BYTES) return Fetch.Failed(Reason.LARGE)
+        return if (commitParsed(dir, bytes, etag = "file", savedAt = savedAt, list = list)) {
+            Fetch.Saved(savedAt)
+        } else {
+            Fetch.Failed(Reason.READ)
         }
     }
 

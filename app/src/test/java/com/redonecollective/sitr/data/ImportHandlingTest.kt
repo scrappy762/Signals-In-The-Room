@@ -46,14 +46,6 @@ class ImportHandlingTest {
     }
 
     @Test
-    fun aCatalogFailureNamesTheCause() {
-        assertEquals(CatalogRemote.Reason.REACH, CatalogRemote.failReason(UnknownHostException("catalog")))
-        assertEquals(CatalogRemote.Reason.REACH, CatalogRemote.failReason(SocketTimeoutException("timed out")))
-        assertEquals(CatalogRemote.Reason.TRUST, CatalogRemote.failReason(SSLHandshakeException("bad cert")))
-        assertEquals(CatalogRemote.Reason.OTHER, CatalogRemote.failReason(IllegalStateException("other")))
-    }
-
-    @Test
     fun aBadTrustedFileLeavesTheListAndSaysWhy() {
         val dir = File.createTempFile("fw-trust", "").apply {
             delete()

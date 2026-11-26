@@ -537,7 +537,7 @@ class SitTest {
             settings = AppSettings(tagLocation = false),
             operatorPath = emptyList(),
         )
-        assertEquals("MOBILE TSCM SWEEP REPORT", doc.heading)
+        assertEquals("TSCM SWEEP REPORT", doc.heading)
         assertTrue(doc.windowLine.contains("last 15 minutes"))
     }
 

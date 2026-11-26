@@ -157,6 +157,11 @@ data class CellSwitches(
     val warnDrop: Boolean = true,
     /** Days after the place opened. 0 is none: the first visit is the only quiet one. */
     val learnDays: Int = 3,
+    /**
+     * US rule: 2G is retired on every major US carrier (T-Mobile last, August 2026), so any 2G
+     * connection warns anywhere, with no learned place or GPS fix needed.
+     */
+    val anyTwoG: Boolean = true,
 )
 
 data class CellStep(
@@ -316,11 +321,12 @@ object CellWatch {
         if (!switches.watch) {
             return CellStep(trim(endVisits(next, now)), emptyList(), reading)
         }
+        val fresh = ArrayList<CellEpisode>(2)
+        next = considerAnyTwoG(next, reading, switches, now, fresh)
         val usable = usable(fix)
         val still = usable && still(next, fix)
         if (usable) next = moveAnchor(next, fix, still)
-        if (!usable) return CellStep(trim(next), emptyList(), reading)
-        val fresh = ArrayList<CellEpisode>(2)
+        if (!usable) return CellStep(trim(next), fresh, reading)
         val index = nearest(next, fix)
         if (index < 0) {
             next = endVisits(next, now)
@@ -476,6 +482,27 @@ object CellWatch {
         val open = book.episodes.find { it.open && it.kind != CellKind.NEW }
         if (open != null) return touchEpisode(book, open.id, reading, now)
         val episode = episode(book, dropKind(identity.gen), place.id, reading, now)
+        fresh += episode
+        return book.copy(
+            episodes = book.episodes + episode,
+            nextEpisode = book.nextEpisode + 1,
+            dropClearSince = 0L,
+        )
+    }
+
+    /** Any 2G connection, anywhere. One episode per drop, same as a place drop; the place check then only touches it. */
+    private fun considerAnyTwoG(
+        book: CellBook,
+        reading: CellReading,
+        switches: CellSwitches,
+        now: Long,
+        fresh: MutableList<CellEpisode>,
+    ): CellBook {
+        val identity = reading.identity ?: return book
+        if (identity.gen != CellGen.GSM || !switches.anyTwoG || !switches.warnDrop || book.dropHeld) return book
+        val open = book.episodes.find { it.open && it.kind != CellKind.NEW }
+        if (open != null) return touchEpisode(book, open.id, reading, now)
+        val episode = episode(book, CellKind.DROP2, "", reading, now)
         fresh += episode
         return book.copy(
             episodes = book.episodes + episode,

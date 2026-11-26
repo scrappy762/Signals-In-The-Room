@@ -88,6 +88,25 @@ class CellWatchTest {
     }
 
     @Test
+    fun anyTwoGWarnsAnywhereWithoutAPlace() {
+        val step = tick(CellBook(), gsm(), moving(lat = north(5_000.0)), 1_000L, anyTwoG = true)
+        assertEquals(1, step.fresh.size)
+        assertEquals(CellKind.DROP2, step.fresh.single().kind)
+        val again = tick(step.book, gsm(), moving(lat = north(6_000.0)), 61_000L, anyTwoG = true)
+        assertTrue(again.fresh.isEmpty())
+        assertEquals(1, again.book.episodes.count { it.open })
+    }
+
+    @Test
+    fun anyTwoGStaysQuietWhenOffOrDropWarningsOff() {
+        assertTrue(tick(CellBook(), gsm(), moving(lat = north(5_000.0)), 1_000L, anyTwoG = false).fresh.isEmpty())
+        assertTrue(
+            tick(CellBook(), gsm(), moving(lat = north(5_000.0)), 1_000L, warnDrop = false, anyTwoG = true).fresh.isEmpty(),
+        )
+        assertTrue(tick(CellBook(), lte(), moving(lat = north(5_000.0)), 1_000L, anyTwoG = true).fresh.isEmpty())
+    }
+
+    @Test
     fun gsmDropWarnsWhileMovingInsideAHighPlaceOnly() {
         val home = learned(rec(CellGen.LTE, 1), rec(CellGen.NR, 2))
         assertTrue(Geo.meters(LAT, LON, north(400.0), LON) > CellWatch.NEAR_M)
@@ -587,7 +606,8 @@ class CellWatchTest {
         warnNew: Boolean = true,
         warnDrop: Boolean = true,
         learnDays: Int = 0,
-    ) = CellWatch.tick(book, reading, fix, CellSwitches(watch, warnNew, warnDrop, learnDays), now)
+        anyTwoG: Boolean = false,
+    ) = CellWatch.tick(book, reading, fix, CellSwitches(watch, warnNew, warnDrop, learnDays, anyTwoG), now)
 
     /** Coming back from the drive is a step. The next still reading is the visit. */
     private fun home(book: CellBook, now: Long, learnDays: Int = 0): CellBook {

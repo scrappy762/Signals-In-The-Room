@@ -298,6 +298,14 @@ private fun CellWatchCards(
             onChange { it.copy(cellWarnDrop = on) }
         }
         Note(LanguageText.text("cell.warn.drop.note"))
+        SwitchRow("Warn on any 2G connection (US)", settings.cellWarnAnyTwoG) { on ->
+            onChange { it.copy(cellWarnAnyTwoG = on) }
+        }
+        Note(
+            "Every major US carrier has shut down 2G, so a 2G connection anywhere is unusual. " +
+                "This warns without a learned place or GPS fix. It needs \u201cWarn on a drop to 2G or 3G\u201d on. " +
+                "It cannot tell the cause: it can be a cell-site simulator, roaming near a border, or a fault.",
+        )
     }
     WarningReachCard(
         intro = LanguageText.text("trusted.reach.note"),

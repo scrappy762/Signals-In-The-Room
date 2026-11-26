@@ -6,7 +6,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * Paste-ready addendum prompt for Reports → AI Export.
+ * Paste-ready addendum prompt for Reports → Smart Summary.
  * Onboard Debrief is verbatim. Working data is rates, RSSI bands, Extra attention,
  * and finder-tag rows for a tracking stress-test — not a second inventory.
  */

@@ -103,6 +103,7 @@ import com.redonecollective.sitr.ui.NestedTabInsets
 import com.redonecollective.sitr.ui.NestedTopBar
 import com.redonecollective.sitr.ui.SitrUi
 import com.redonecollective.sitr.ui.SitrViewModel
+import com.redonecollective.sitr.ui.ReceiverPicker
 import com.redonecollective.sitr.ui.FlockLayerUi
 import com.redonecollective.sitr.ui.component.SectionCard
 import com.redonecollective.sitr.ui.component.WarningReachCard
@@ -128,6 +129,15 @@ fun SettingsScreen(
     val saveSignatures = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*"),
     ) { uri -> uri?.let(vm::saveSignaturesToUri) }
+    val importOfflineMap = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::importOfflineMap) }
+    val importFlockList = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::importFlockFile) }
+    val importOtherList = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri -> uri?.let(vm::importOtherSensorFile) }
     val importSignatures = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri -> uri?.let(vm::importSignaturesFromUri) }
@@ -243,6 +253,7 @@ fun SettingsScreen(
 
             if (topic == SettingsTopic.SCANNING) {
             SectionCard(LanguageText.text("settings.topic.scanning"), showTitle = false) {
+            ReceiverPicker(settings.receiver, vm::setReceiver)
             val label = when (settings.intensity) {
                 ScanIntensity.SAVER -> LanguageText.text("ui.battery.saver")
                 ScanIntensity.BALANCED -> LanguageText.text("ui.balanced.label")
@@ -588,156 +599,39 @@ fun SettingsScreen(
             )
             }
             SectionCard(LanguageText.text("settings.topic.maps")) {
+            val offline by vm.offlineMap.collectAsStateWithLifecycle()
+            val offlineNote by vm.offlineMapNote.collectAsStateWithLifecycle()
+            LaunchedEffect(Unit) { vm.refreshOfflineMap() }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(LanguageText.text("ui.online.place.names.maps"), Modifier.weight(1f))
+                Text("Show offline map", Modifier.weight(1f))
                 SitrSwitch(settings.onlineLookup, { on -> vm.updateSettings { it.copy(onlineLookup = on) } })
             }
-            Note(LanguageText.text("ui.internet.debrief.places.turn"))
-            val mapsOn = settings.onlineLookup
-            val open = mapMenu && mapsOn
-            ExposedDropdownMenuBox(
-                expanded = open,
-                onExpandedChange = { want ->
-                    if (mapsOn) {
-                        mapMenu = want
-                        if (want) positionMenu = false
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                SitrDropdownField(
-                    label = LanguageText.text("settings.map.choice"),
-                    value = LanguageText.text(settings.mapBasemap.labelKey),
-                    expanded = open,
-                    enabled = mapsOn,
-                )
-                ExposedDropdownMenu(open, { mapMenu = false }) {
-                    MapBasemap.entries.filter { it.inPicker }.forEach { choice ->
-                        val selected = choice == settings.mapBasemap
-                        val subtitle = choice.subtitleKeys
-                            .joinToString(" · ") { LanguageText.text(it) }
-                            .ifBlank { null }
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 32.dp)
-                                .clickable {
-                                    mapMenu = false
-                                    if (choice != settings.mapBasemap) vm.selectMap(choice)
-                                }
-                                .padding(horizontal = 12.dp, vertical = if (subtitle == null) 2.dp else 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    LanguageText.text(choice.labelKey),
-                                    style = MaterialTheme.typography.labelLarge,
-                                )
-                                if (subtitle != null) {
-                                    Text(
-                                        subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            if (choice.needsKey) {
-                                Text(
-                                    LanguageText.text("map.key.mark"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(start = 8.dp),
-                                )
-                            }
-                            if (selected) {
-                                Icon(Icons.Outlined.Check, contentDescription = null)
-                            }
-                        }
-                    }
+            Note(
+                "Street map under the live path, Hunt, places and reports, drawn from a map file " +
+                    "stored on this phone. Nothing is downloaded.",
+            )
+            Text(
+                offline?.summary() ?: "No offline map imported.",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            offlineNote?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SitrActionButton(onClick = { importOfflineMap.launch(arrayOf("*/*")) }) {
+                    Text(if (offline == null) "Import map file" else "Replace map file")
+                }
+                if (offline != null) {
+                    SitrActionButton(onClick = vm::removeOfflineMap) { Text("Remove map") }
                 }
             }
-            if (mapsOn && settings.mapBasemap.needsKey) {
-                val service = settings.mapBasemap.service
-                val stored = vm.mapKey(settings.mapBasemap)
-                var draft by remember(service) { mutableStateOf(stored) }
-                var skipFirstBlur by remember(service) { mutableStateOf(true) }
-                SitrOutlinedField(
-                    value = draft,
-                    onValueChange = { next ->
-                        if (MapKey.verdict(next) == MapKey.Verdict.DENIED) {
-                            vm.finishMapKey(settings.mapBasemap, next)
-                        } else {
-                            draft = next
-                        }
-                    },
-                    label = LanguageText.text("map.key.label"),
-                    supportingText = LanguageText.text("map.key.hint"),
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Password,
-                        imeAction = ImeAction.Done,
-                    ),
-                    keyboardActions = KeyboardActions(
-                        onDone = { vm.finishMapKey(settings.mapBasemap, draft) },
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .onFocusChanged { focus ->
-                            if (focus.isFocused) {
-                                skipFirstBlur = false
-                            } else if (skipFirstBlur) {
-                                skipFirstBlur = false
-                            } else {
-                                vm.finishMapKey(settings.mapBasemap, draft)
-                            }
-                        },
-                )
-            }
-            Text(
-                LanguageText.text("settings.map.about"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            Note(
+                "Use an MBTiles file (.mbtiles) with PNG or JPEG map pictures covering your area, " +
+                    "copied onto the phone by USB or SD card. Build one on a computer with QGIS or " +
+                    "Mobile Atlas Creator, from a map source whose terms allow offline use. Larger " +
+                    "areas and higher zoom levels make bigger files.",
             )
-            if (!mapsOn) {
-                Text(
-                    LanguageText.text("settings.map.needs.online"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Text(
-                LanguageText.text("settings.map.overlays"),
-                style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            MapOverlay.entries.forEach { overlay ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
-                        Text(
-                            LanguageText.text(overlay.basemap.labelKey),
-                            style = MaterialTheme.typography.labelLarge,
-                        )
-                        Text(
-                            LanguageText.text("map.united.states"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    SitrSwitch(
-                        overlay in settings.mapOverlays,
-                        { on ->
-                            vm.updateSettings { current ->
-                                val next = if (on) current.mapOverlays + overlay else current.mapOverlays - overlay
-                                current.copy(mapOverlays = next)
-                            }
-                        },
-                        enabled = mapsOn,
-                    )
-                }
-            }
-            SitrActionButton(onClick = { confirmClearMaps = true }) {
-                Text(LanguageText.text("settings.map.clear"))
-            }
-            Note(LanguageText.text("settings.map.clear.body"))
             }
             SectionCard(LanguageText.text("settings.layer.heading")) {
             SensorLayerBlock(
@@ -1190,10 +1084,6 @@ fun SettingsScreen(
                 },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(LanguageText.text("ui.import.signatures")) }
-            SitrActionButton(
-                onClick = vm::updateStockCatalogFromGitHub,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(LanguageText.text("ui.update.stock.catalog.github")) }
 
             SitrActionButton(
                 onClick = { confirmRestore = true },
@@ -1258,12 +1148,8 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            SitrActionButton(
-                onClick = vm::checkForAppUpdate,
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(LanguageText.text("update.settings")) }
             Text(
-                LanguageText.text("update.settings.note"),
+                "This app works offline. New versions are installed from an SITR APK file.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1336,7 +1222,10 @@ fun SettingsScreen(
             title = { Text(LanguageText.text("settings.layer.download.title")) },
             text = { Text(LanguageText.text("settings.layer.download.body")) },
             confirmButton = {
-                TextButton(onClick = vm::confirmFlockDownload) {
+                TextButton(onClick = {
+                    vm.dismissFlockDownload()
+                    importFlockList.launch(arrayOf("*/*"))
+                }) {
                     Text(LanguageText.text("settings.layer.download.action"))
                 }
             },
@@ -1353,7 +1242,10 @@ fun SettingsScreen(
             title = { Text(LanguageText.text("settings.layer.other.download.title")) },
             text = { Text(LanguageText.text("settings.layer.other.download.body")) },
             confirmButton = {
-                TextButton(onClick = vm::confirmSensorDownload) {
+                TextButton(onClick = {
+                    vm.dismissSensorDownload()
+                    importOtherList.launch(arrayOf("*/*"))
+                }) {
                     Text(LanguageText.text("settings.layer.download.action"))
                 }
             },
@@ -1669,7 +1561,7 @@ private fun SettingsTopicList(
     fun onOff(on: Boolean) = if (on) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label")
     val rows: List<Pair<SettingsTopic, String>> = listOf(
         SettingsTopic.APPEARANCE to "${LanguageText.text("ui.night.mode")} ${onOff(settings.nightMode)} · ${LanguageText.text("ui.privacy.label")} ${onOff(settings.demoMode)}",
-        SettingsTopic.SCANNING to "$scanLabel · ${LanguageText.text("ui.battery.protection")} ${onOff(settings.batteryFloor)}",
+        SettingsTopic.SCANNING to "${settings.receiver.shortLabel()} · $scanLabel · ${LanguageText.text("ui.battery.protection")} ${onOff(settings.batteryFloor)}",
         SettingsTopic.WATCHLIST to onOff(settings.alertsEnabled),
         SettingsTopic.LOCATION to "GPS ${onOff(settings.tagLocation)} · ${LanguageText.text("ui.places.label")} ${onOff(settings.placeWatch)}",
         SettingsTopic.GNSS to when {

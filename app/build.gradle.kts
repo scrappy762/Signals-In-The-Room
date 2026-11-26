@@ -20,6 +20,11 @@ fun localProp(name: String): String? {
     return null
 }
 
+/** Bump for a release line. The build number is added on every GitHub build. */
+val baseVersion = "0.1"
+val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+val sitrVersion = "$baseVersion.$buildNumber"
+
 android {
     namespace = "com.redonecollective.sitr"
     compileSdk = 35
@@ -28,8 +33,8 @@ android {
         applicationId = "com.redonecollective.sitr"
         minSdk = 29
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = buildNumber.coerceAtLeast(1)
+        versionName = sitrVersion
         vectorDrawables.useSupportLibrary = true
     }
 
@@ -116,4 +121,12 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     // Real org.json on the JVM test classpath; the android.jar bundled JSONObject is a stub.
     testImplementation("org.json:json:20240303")
+}
+
+// APK file name: SITR-<version>.apk, e.g. SITR-0.1.12.apk
+android.applicationVariants.all {
+    outputs.all {
+        (this as com.android.build.gradle.internal.api.BaseVariantOutputImpl).outputFileName =
+            "SITR-$sitrVersion.apk"
+    }
 }

@@ -101,7 +101,7 @@ fun TrustedNetworksPage(vm: SitrViewModel, settings: AppSettings) {
             onChange = vm::updateSettings,
             onOpen = { detail = it },
             onForget = { askForget = it },
-            onExport = { exportTrusted.launch("Mobile-TSCM-Sweep-trusted-networks.json") },
+            onExport = { exportTrusted.launch("TSCM-Sweep-trusted-networks.json") },
             onImport = { importTrusted.launch(arrayOf("application/json", "application/*", "*/*")) },
             now = now,
         )

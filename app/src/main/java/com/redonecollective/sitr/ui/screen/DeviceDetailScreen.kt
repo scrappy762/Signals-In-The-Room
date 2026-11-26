@@ -1109,7 +1109,7 @@ fun DeviceDetailScreen(
                 Spacer(Modifier.padding(4.dp))
                 Text(LanguageText.text("ui.share.text"))
             }
-            if (catalogRequest) {
+            if (false && catalogRequest) { // GitHub catalog requests need the internet
                 SitrActionButton(
                     onClick = { vm.openCatalogRequest(device) },
                     modifier = Modifier.fillMaxWidth(),

@@ -128,7 +128,7 @@ class LogStore(context: Context) {
 
     fun suggestedExportName(asJsonl: Boolean = false): String {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        return "Mobile-TSCM-Sweep-log-$stamp.${exportExtension(asJsonl)}"
+        return "TSCM-Sweep-log-$stamp.${exportExtension(asJsonl)}"
     }
 
     suspend fun exportBundle(
@@ -140,7 +140,7 @@ class LogStore(context: Context) {
             mutex.withLock {
                 withContext(Dispatchers.IO) {
                     flushWriter()
-                    val out = File(dir, "Mobile-TSCM-Sweep-export-${System.currentTimeMillis()}.${exportExtension(asJsonl)}")
+                    val out = File(dir, "TSCM-Sweep-export-${System.currentTimeMillis()}.${exportExtension(asJsonl)}")
                     out.outputStream().buffered(64 * 1024).use { dest ->
                         writeExport(dest, asJsonl, radios, onProgress)
                     }

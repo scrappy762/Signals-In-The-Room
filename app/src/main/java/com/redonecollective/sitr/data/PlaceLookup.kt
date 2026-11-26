@@ -1,27 +1,15 @@
 package com.redonecollective.sitr.data
 
 import android.content.Context
-import android.location.Address
-import android.location.Geocoder
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
-import android.os.Build
 import com.redonecollective.sitr.domain.DebriefPlaces
 import com.redonecollective.sitr.domain.GpsSample
 import com.redonecollective.sitr.domain.LanguageText
 import com.redonecollective.sitr.domain.Rssi
 import com.redonecollective.sitr.domain.Sighting
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
-import kotlin.coroutines.resume
 
 /**
- * Optional Debrief enrichment: system reverse-geocoder only (no API key, no
- * cloud account). Never throws to the caller; offline or missing geocoder
- * becomes a note in the report.
+ * Street names for reports. This app is offline-only, so there is no reverse geocoder:
+ * every lookup returns coordinates only. The fix list ([collect]) is still used by reports.
  */
 object PlaceLookup {
     data class Fix(
@@ -31,14 +19,11 @@ object PlaceLookup {
         val namedOnly: Boolean = false,
     )
 
-    fun online(context: Context): Boolean {
-        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-            ?: return false
-        val net = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(net) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    /** Always false: the app never uses the internet. */
+    @Suppress("UNUSED_PARAMETER")
+    fun online(context: Context): Boolean = false
 
+    @Suppress("UNUSED_PARAMETER")
     suspend fun lookup(
         context: Context,
         path: List<GpsSample>,
@@ -46,96 +31,15 @@ object PlaceLookup {
         now: Long = System.currentTimeMillis(),
         extra: List<Fix> = emptyList(),
         onProgress: ((String) -> Unit)? = null,
-    ): DebriefPlaces = withContext(Dispatchers.IO) {
-        runCatching { lookupInner(context, path, devices, now, extra, onProgress) }
-            .getOrElse { DebriefPlaces(attempted = true, available = false, note = "Online lookup failed silently. Coordinates only.") }
-    }
+    ): DebriefPlaces = DebriefPlaces(
+        attempted = false,
+        available = false,
+        note = "Street names are off: this app works offline. Coordinates only.",
+    )
 
-    /**
-     * Street names for a few phone fixes. Empty when offline or the geocoder
-     * has nothing. Callers keep the map and skip cells they already named.
-     */
-    suspend fun namesAt(context: Context, points: List<Pair<Double, Double>>): Map<String, String> =
-        withContext(Dispatchers.IO) {
-            if (points.isEmpty() || !online(context) || !Geocoder.isPresent()) return@withContext emptyMap()
-            val geocoder = Geocoder(context, Locale.getDefault())
-            val out = LinkedHashMap<String, String>()
-            for ((lat, lon) in points) {
-                if (out.size >= 8) break
-                if (lat == 0.0 && lon == 0.0) continue
-                val key = com.redonecollective.sitr.domain.Geo.cellKey(lat, lon)
-                if (key in out) continue
-                val name = reverse(geocoder, lat, lon)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
-                out[key] = name
-            }
-            out
-        }
-
-    private suspend fun lookupInner(
-        context: Context,
-        path: List<GpsSample>,
-        devices: List<Sighting>,
-        now: Long,
-        extra: List<Fix>,
-        onProgress: ((String) -> Unit)?,
-    ): DebriefPlaces {
-        if (!online(context)) {
-            return DebriefPlaces(
-                attempted = true,
-                available = false,
-                note = "Online lookup skipped: no working internet. Coordinates only.",
-            )
-        }
-        if (!Geocoder.isPresent()) {
-            return DebriefPlaces(
-                attempted = true,
-                available = false,
-                note = "Online lookup skipped: this phone has no system geocoder (needs Google Play / network location). Coordinates only.",
-            )
-        }
-        val fixes = withExtra(collect(path, devices, now), extra)
-        if (fixes.isEmpty()) {
-            return DebriefPlaces(
-                attempted = true,
-                available = true,
-                note = LanguageText.text("report.place.lookup.none"),
-            )
-        }
-        val geocoder = Geocoder(context, Locale.getDefault())
-        val cache = LinkedHashMap<String, String>()
-        val lines = ArrayList<String>(fixes.size)
-        for ((i, fix) in fixes.withIndex()) {
-            onProgress?.invoke(
-                LanguageText.text(
-                    "report.place.progress",
-                    mapOf("i" to "${i + 1}", "n" to "${fixes.size}"),
-                ),
-            )
-            val key = com.redonecollective.sitr.domain.Geo.cellKey(fix.lat, fix.lon)
-            val name = cache[key] ?: reverse(geocoder, fix.lat, fix.lon)?.also { cache[key] = it }
-            if (!fix.namedOnly) {
-                val coord = "%.5f, %.5f".format(Locale.US, fix.lat, fix.lon)
-                val none = LanguageText.text("report.place.noname")
-                lines += if (name.isNullOrBlank()) {
-                    "  · ${fix.label}  $coord  $none"
-                } else {
-                    "  · ${fix.label}  $name  ($coord)"
-                }
-            }
-        }
-        val named = cache.size
-        return DebriefPlaces(
-            attempted = true,
-            available = named > 0,
-            note = if (named > 0) {
-                LanguageText.text("report.place.lookup.named", mapOf("n" to "$named"))
-            } else {
-                LanguageText.text("report.place.lookup.empty")
-            },
-            lines = lines,
-            namesByCell = cache.toMap(),
-        )
-    }
+    /** No street names offline. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun namesAt(context: Context, points: List<Pair<Double, Double>>): Map<String, String> = emptyMap()
 
     fun collect(path: List<GpsSample>, devices: List<Sighting>, now: Long = System.currentTimeMillis()): List<Fix> {
         val out = ArrayList<Fix>(8)
@@ -171,68 +75,5 @@ object PlaceLookup {
                 }
         }
         return out.take(8)
-    }
-
-    /** Path cells first, then up to eight more from [extra] (place stops). */
-    private fun withExtra(base: List<Fix>, extra: List<Fix>): List<Fix> {
-        if (extra.isEmpty()) return base
-        val out = ArrayList<Fix>(base.size + 8)
-        val seen = HashSet<String>()
-        for (fix in base) {
-            out += fix
-            seen += com.redonecollective.sitr.domain.Geo.cellKey(fix.lat, fix.lon)
-        }
-        var added = 0
-        for (fix in extra) {
-            if (added >= 8) break
-            if (fix.lat == 0.0 && fix.lon == 0.0) continue
-            val key = com.redonecollective.sitr.domain.Geo.cellKey(fix.lat, fix.lon)
-            if (!seen.add(key)) continue
-            out += fix
-            added++
-        }
-        return out
-    }
-
-    private suspend fun reverse(geocoder: Geocoder, lat: Double, lon: Double): String? {
-        val async = withTimeoutOrNull(8_000L) {
-            runCatching {
-                if (Build.VERSION.SDK_INT >= 33) {
-                    suspendCancellableCoroutine { cont ->
-                        geocoder.getFromLocation(
-                            lat, lon, 1,
-                            object : Geocoder.GeocodeListener {
-                                override fun onGeocode(addresses: MutableList<Address>) {
-                                    if (cont.isActive) cont.resume(format(addresses.firstOrNull()))
-                                }
-                                override fun onError(errorMessage: String?) {
-                                    if (cont.isActive) cont.resume(null)
-                                }
-                            },
-                        )
-                    }
-                } else {
-                    @Suppress("DEPRECATION")
-                    format(geocoder.getFromLocation(lat, lon, 1)?.firstOrNull())
-                }
-            }.getOrNull()
-        }
-        if (!async.isNullOrBlank()) return async
-        return runCatching {
-            @Suppress("DEPRECATION")
-            format(geocoder.getFromLocation(lat, lon, 1)?.firstOrNull())
-        }.getOrNull()
-    }
-
-    private fun format(addr: Address?): String? {
-        if (addr == null) return null
-        addr.getAddressLine(0)?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
-        val parts = listOfNotNull(
-            listOfNotNull(addr.subThoroughfare, addr.thoroughfare).joinToString(" ").ifBlank { null },
-            addr.locality,
-            addr.adminArea,
-            addr.postalCode,
-        )
-        return parts.joinToString(", ").ifBlank { null }
     }
 }
