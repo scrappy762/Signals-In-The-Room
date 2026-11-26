@@ -228,6 +228,73 @@ object SdrSweep {
         else -> "${n}th"
     }
 
+    /**
+     * Short report section: what the external SDR heard, ranked against the TSCM frequency plan.
+     * Null when there is nothing to report.
+     */
+    fun reportSummary(
+        detections: List<Detection>,
+        baselineSet: Boolean,
+        presetLabel: String,
+        sweeps: Int,
+        maxPriority: Int = 8,
+    ): String? {
+        if (detections.isEmpty()) return null
+        val rows = detections.map { it to classify(it) }
+        val spurs = rows.count { it.second.spur }
+        val real = rows.filterNot { it.second.spur }
+        val hot = real.count {
+            it.second.band?.threat == TscmFrequencyPlan.Threat.EXTREME || it.second.band?.threat == TscmFrequencyPlan.Threat.HIGH
+        }
+        val listed = real.count { it.second.listed.isNotEmpty() }
+        val innocent = real.filter { it.second.innocent.isNotEmpty() && it.second.listed.isEmpty() }
+        val newCount = real.count { it.first.versus == Versus.NEW }
+        val stronger = real.count { it.first.versus == Versus.STRONGER }
+        val priority = real
+            .filter { it.second.innocent.isEmpty() || it.second.listed.isNotEmpty() || it.first.versus == Versus.NEW }
+            .filter { it.second.score >= 40 }
+            .sortedByDescending { it.second.score }
+            .take(maxPriority)
+        return buildString {
+            appendLine(
+                "External SDR, 24 MHz \u2013 1.7 GHz \u00b7 $presetLabel \u00b7 " +
+                    "$sweeps sweep${if (sweeps == 1) "" else "s"} \u00b7 baseline ${if (baselineSet) "used" else "not used"}.",
+            )
+            appendLine(
+                "${real.size} signal${if (real.size == 1) "" else "s"} above the noise floor: " +
+                    "$hot in high or extreme threat bands, $listed on channels from the TSCM frequency list, " +
+                    "${innocent.size} matching likely innocent services. $spurs receiver spur${if (spurs == 1) "" else "s"} filtered.",
+            )
+            if (baselineSet) appendLine("Against the baseline: $newCount new, $stronger at least 6 dB stronger in the room.")
+            appendLine()
+            if (priority.isEmpty()) {
+                appendLine("Priority signals: none. No signal fell on a listed channel or scored high enough to flag.")
+            } else {
+                appendLine("Priority signals to confirm:")
+                for ((d, v) in priority) {
+                    val tag = when (d.versus) {
+                        Versus.NEW -> " \u00b7 NEW"
+                        Versus.STRONGER -> " \u00b7 STRONGER"
+                        else -> ""
+                    }
+                    appendLine(String.format(Locale.US, "  \u2022 %s MHz \u00b7 %.0f dB above floor \u00b7 %s%s", d.mhz, d.snrDb, v.notes(), tag))
+                }
+            }
+            if (innocent.isNotEmpty()) {
+                val groups = innocent.groupingBy { it.second.innocent.first().source }.eachCount()
+                    .entries.sortedByDescending { it.value }.take(5)
+                appendLine()
+                appendLine("Likely innocent: " + groups.joinToString("; ") { "${it.key} (${it.value})" } + ".")
+            }
+            appendLine()
+            append(
+                "A listed channel or high-threat band is a lead to confirm with a spectrum analyzer and a " +
+                    "physical search, not an identification. Hopping, burst and digital transmitters, and " +
+                    "anything outside 24 MHz \u2013 1.7 GHz, may not appear.",
+            )
+        }
+    }
+
     /** CSV for the collector service. One row per signal, highest priority first. */
     fun csv(detections: List<Detection>, baselineSet: Boolean): String = buildString {
         appendLine("frequency_mhz,peak_db,floor_db,snr_db,width_khz,hits,first_seen,last_seen,baseline,priority,band,threat,notes")

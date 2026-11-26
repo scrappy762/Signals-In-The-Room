@@ -1103,6 +1103,9 @@ fun SettingsScreen(
                     onRemove = vm::removeLanguagePack,
                 )
             }
+            if (topic == SettingsTopic.DELETE) {
+                DeleteDataPage(vm)
+            }
             if (topic == SettingsTopic.BACKUP) {
             SectionCard(LanguageText.text("settings.topic.backup"), showTitle = false) {
             Text(
@@ -1537,6 +1540,7 @@ private enum class SettingsTopic(val titleKey: String) {
     SIGNATURES("settings.topic.signatures"),
     LANGUAGE("settings.topic.language"),
     BACKUP("settings.topic.backup"),
+    DELETE("settings.topic.delete"),
     ;
 
     fun title(): String = LanguageText.text(titleKey)
@@ -1599,6 +1603,7 @@ private fun SettingsTopicList(
         SettingsTopic.LOGGING to if (settings.loggingEnabled) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label"),
         SettingsTopic.SIGNATURES to "Catalog $catalogVersion",
         SettingsTopic.BACKUP to LanguageText.text("ui.export.import"),
+        SettingsTopic.DELETE to "Clear cache \u00b7 reset the app",
     )
     rows.forEach { (item, value) ->
         SettingsTopicRow(item.title(), value) { onOpen(item) }
@@ -2058,3 +2063,63 @@ private fun openUrl(context: android.content.Context, url: String) {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }
 }
+
+/** Settings → Delete data. Clear the cache, or wipe everything back to a fresh install. */
+@Composable
+private fun DeleteDataPage(vm: SitrViewModel) {
+    var cacheNote by remember { mutableStateOf<String?>(null) }
+    var confirmReset by remember { mutableStateOf(false) }
+    var typed by remember { mutableStateOf("") }
+    SectionCard("Clear cache", showTitle = true) {
+        Text(
+            "Deletes temporary files: shared PDFs, exports waiting to be sent, and old map pictures. " +
+                "Sessions, settings, signatures and imported maps stay.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SitrActionButton(
+            onClick = { vm.clearCache { ok -> cacheNote = if (ok) "Cache cleared." else "Some files could not be deleted." } },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Clear cache") }
+        cacheNote?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
+    }
+    SectionCard("Delete all data and reset", showTitle = true) {
+        Text(
+            "Returns the app to a fresh install. Deletes every session and report, logs, learned cells and " +
+                "places, trusted networks, your signature changes, the offline map, camera lists and all " +
+                "settings. The disclaimer is shown again. This cannot be undone. Save anything you need first " +
+                "(Reports, or Settings \u2192 Settings backup).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        SitrActionButton(
+            onClick = { typed = ""; confirmReset = true },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Delete all data and reset", color = MaterialTheme.colorScheme.error) }
+    }
+    if (confirmReset) {
+        AlertDialog(
+            onDismissRequest = { confirmReset = false },
+            title = { Text("Delete all data?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Everything on this phone from Signals in the Room is erased and the app closes. Type DELETE to confirm.")
+                    OutlinedTextField(value = typed, onValueChange = { typed = it }, singleLine = true)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmReset = false
+                        vm.resetApp()
+                    },
+                    enabled = typed.trim().equals("DELETE", ignoreCase = false),
+                ) { Text("Delete everything", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmReset = false }) { Text(LanguageText.text("language.cancel")) }
+            },
+        )
+    }
+}
+
