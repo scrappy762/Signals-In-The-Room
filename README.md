@@ -1,47 +1,530 @@
 # Signals in the Room
 
-Offline Android TSCM field app for operators, by Red One Collective.
+**A mobile, offline Technical Surveillance Countermeasures (TSCM) field tool for Android.**
+By Red One Collective · [redonecollective.com](https://redonecollective.com)
 
-- App ID: `com.redonecollective.sitr`
-- Runs on a phone with no network connection. Listens only (Wi-Fi, Bluetooth LE, cell, GNSS).
-- Based on [Fieldwatch](https://github.com/OffGridPete/Fieldwatch) (MIT). See `NOTICE` and `LICENSE`.
+Signals in the Room (SITR) turns an Android phone or tablet into a receive-only radio survey tool for
+operators in the field. It lists and ranks the radio signals around you, using the phone's own Wi-Fi,
+Bluetooth, cellular and GPS receivers and, optionally, an external software-defined radio (SDR). It
+then produces an unbranded report you can hand to a client.
 
-## Builds
+It is designed to run on a phone that is **never connected to the internet**.
 
-Every push to `main` runs the unit tests and builds a debug APK in GitHub Actions.
-Download it from the **Actions** tab → latest run → **Artifacts** → `SITR-<version>` (e.g. SITR-0.1.12).
+> **This app is not a complete bug sweep.** Read the [Disclaimer](#disclaimer) before use.
 
-## Offline
+---
 
-The app never uses the internet. The INTERNET permission is kept only for two local links:
-the external SDR driver on this phone (127.0.0.1) and an optional TAK feed on a local network.
+## Contents
 
-- **Offline maps:** Settings → Location & maps → Import map file (raster `.mbtiles`).
-- **Known-camera lists:** Settings → Known cameras → Choose file (GeoJSON, plain or `.gz`).
-- **Signature catalog updates:** Settings → Signatures → Import.
-- **App updates:** install a newer `SITR-<version>.apk` by hand.
+- [Purpose](#purpose)
+- [What it does](#what-it-does)
+- [How it works](#how-it-works)
+- [Modes](#modes)
+- [Receivers](#receivers)
+- [Field workflows](#field-workflows)
+- [Reports and exports](#reports-and-exports)
+- [The TSCM frequency plan](#the-tscm-frequency-plan)
+- [Cellular downgrade alerts](#cellular-downgrade-alerts)
+- [Offline by design](#offline-by-design)
+- [Hardware setup](#hardware-setup)
+- [Installing](#installing)
+- [Data, privacy and deleting data](#data-privacy-and-deleting-data)
+- [Limitations](#limitations)
+- [Disclaimer](#disclaimer)
+- [Building from source](#building-from-source)
+- [Repository layout](#repository-layout)
+- [Licensing and attribution](#licensing-and-attribution)
+- [Known gaps and roadmap](#known-gaps-and-roadmap)
 
-## External SDR (24 MHz – 1.7 GHz)
+---
 
-1. Install the free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`, the driver RF Analyzer uses) on the phone.
+## Purpose
+
+Professional TSCM inspections use dedicated equipment (spectrum analyzers, non-linear junction
+detectors, thermal imagers) and trained examiners. That equipment is expensive and not always on hand.
+
+SITR fills a narrower role:
+
+- **A first look.** A fast, repeatable radio survey of a room, vehicle or route with gear an operator
+  already carries.
+- **Triage.** Separate the ordinary (neighbors' Wi-Fi, phones, broadcast, alarm sensors) from the
+  signals worth a closer look, and say *why* each one was flagged.
+- **Documentation.** A consistent, unbranded report and raw data for the client file or for further
+  analysis.
+
+It is one layer of an inspection, not the whole inspection.
+
+---
+
+## What it does
+
+| Capability | Details |
+|---|---|
+| **Wi-Fi and Bluetooth survey** | Lists access points and Bluetooth LE devices by name, maker and signal strength. Matches them against a signature catalog (cameras, trackers, smart glasses, surveillance gear, drones and more). |
+| **Hunt** | Walk a single signal down by strength to find where it is coming from. |
+| **Tracker and "moving with you" alerts** | Flags Bluetooth trackers and devices that stay with you as you move. |
+| **Cellular watch** | Learns which cells a place normally uses and alerts on unusual cells and downgrades to 2G/3G, including any 2G connection in the US. |
+| **GPS interference warning** | Flags signs of GPS jamming or spoofing from the phone's own GPS data. |
+| **Bluetooth pairing-flood alerts** | Flags bursts of fake Bluetooth pairing requests. |
+| **External SDR spectrum scans** | With a USB receiver: scans the spectrum, finds signals above the noise floor and ranks them against the TSCM frequency plan. |
+| **Baseline vs room** | Record outside the room, then inside, and see what is new or stronger in the room. |
+| **Reports** | PDF and text reports with no app or company branding, plus raw data (CSV, JSON lines, map files). |
+| **Email** | Report plus raw data attached in one email (queued in the outbox until the phone is online). |
+| **Offline maps** | Your path and findings drawn over a map file stored on the phone. |
+
+---
+
+## How it works
+
+1. **Listening.** While scanning is on, the app keeps listening with the phone's radios in the
+   background: Wi-Fi beacons, Bluetooth advertisements, the serving cell and its neighbors, and GPS. It
+   **only listens**. It never connects to, transmits to or interferes with other devices.
+2. **Identifying.** Each radio is matched against the signature catalog (maker IDs, Bluetooth service
+   IDs, names and broadcast patterns). A match gives a likely device type and a note on what it means.
+3. **Recording a Sweep.** A **Sweep** is a named time window. Starting one does not change the radios.
+   It marks the window so everything heard during it is saved and can be reported or compared later. A
+   **Baseline** is simply a Sweep named "Baseline …".
+4. **Scanning the spectrum (optional).** With an external SDR, the app steps across the receiver's
+   range, measures power with an FFT, finds peaks above the noise floor and keeps those heard in two or
+   more scans. Each signal is ranked against the [TSCM frequency plan](#the-tscm-frequency-plan): band
+   threat, listed bug channels, camera and clock harmonics, modern bug bands, and common innocent sources.
+5. **Reporting.** The report combines the phone's findings with an RF section per external receiver
+   used, then the disclaimer. Raw data exports carry everything for later analysis.
+
+---
+
+## Modes
+
+The app asks for a mode every time it starts. You can switch from the header at any time; an open Sweep
+keeps recording.
+
+### Static Sweep: one room or site
+
+- Opens on the strength list, strongest signal first, with Hunt one tap away.
+- A strip above the list guides an **optional baseline → room sweep → compare** procedure.
+- GPS is optional.
+
+### Mobile Survey: walking or driving an area, route or vehicle
+
+- Opens the live map with your GPS path and the radios heard along it.
+- Emphasizes trackers and devices moving with you, cellular changes along the route, and drones.
+- Exports map files (KML, GPX, GeoJSON) and WiGLE CSV.
+
+---
+
+## Receivers
+
+Choose the receiver on the mode screen or in **Settings → Scanning**. Receivers are labeled by
+frequency range.
+
+| Receiver (as shown in the app) | Example hardware | Connection | What it adds |
+|---|---|---|---|
+| **Phone Wi-Fi / Bluetooth · 2.4 & 5 GHz** | The phone itself | Built in | Device names and makers, signatures, trackers, cell and GPS watch |
+| **External SDR · 24 MHz – 1.7 GHz** | RTL-SDR type USB dongles (R820T/R828D) | Free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`) | VHF/UHF bugs, body wires, 315/433/915 MHz devices, L-band video, 850 MHz cellular |
+| **External SDR · 1 MHz – 6 GHz** | HackRF One and compatibles, including PortaPack in HackRF mode | Direct USB, built-in driver | Everything above plus HF, 1.9 GHz DECT, 2.4 and 5.8 GHz video, cellular uplinks |
+
+The phone's Wi-Fi and Bluetooth keep scanning whichever receiver is selected. External receivers are
+used **receive only**: the 1 MHz – 6 GHz receiver is only ever set to receive, with its RF amplifier
+off, and the app contains no transmit code.
+
+Each external receiver keeps its own results during a Sweep. You can scan with one, disconnect, scan
+with the other, and both appear in the same report.
+
+---
+
+## Field workflows
+
+### Room inspection (Static Sweep)
+
+The baseline answers one question: **what is in this room that is not in the building around it?**
+Neighbors' Wi-Fi, printers and phones appear outside and inside. A planted device usually appears only
+in the room, or much stronger there.
+
+| Step | Where | Action | Phone radios | External SDR (optional) |
+|---|---|---|---|---|
+| 1 | Hallway or outside | Tap **Baseline** on the Static Sweep strip | Recording the Baseline sweep | Open **Spectrum**, run 2+ scans, tap **Use as baseline** |
+| 2 | Same spot | Tap **Stop baseline** | Baseline saved | Baseline kept |
+| 3 | Enter the room | Tap **Start room sweep** | Recording the room sweep | Signal list starts fresh, baseline kept |
+| 4 | In the room | Walk slowly round the perimeter, near outlets, furniture and fixtures. Use **Hunt** on anything strong. | Scanning | Run 2+ scans per receiver |
+| 5 | Done | Tap **Stop room sweep**, then **Compare (PDF)** and/or the report | Compare lists radios new or stronger in the room | Report RF section marks NEW / STRONGER signals |
+
+Tips:
+- Use the same receiver, antenna and gain for the baseline and the room.
+- Note which phones in the room were in use. Cellular uplink hits are only meaningful if no phone was
+  transmitting.
+- Anything flagged is a lead: confirm it with a spectrum analyzer and a physical search.
+
+### Route or vehicle (Mobile Survey)
+
+1. Choose **Mobile Survey** and start a Sweep.
+2. Drive or walk the route. The map shows your path and the radios heard along it.
+3. Watch for tracker and "moving with you" alerts, and cellular downgrade alerts.
+4. Stop the Sweep and make the report, or export map files.
+
+---
+
+## Reports and exports
+
+### PDF / text report (Reports tab)
+
+Reports carry **no app or company branding**, so they can go to a client as they are. Sections
+include:
+
+- the disclaimer (first)
+- the sweep window, path figure and counts
+- signature matches, trackers, cellular and GPS findings, recommended actions
+- **RF spectrum sweep** sections, one per external receiver used, each with:
+  - a summary box: receiver, scans, confirmed signals, to confirm, likely innocent, high-threat bands, versus baseline, cellular uplink and GPS jammer counts
+  - a spectrum chart with the hottest bug segments shaded and priority signals marked
+  - a priority table: frequency, strength above floor, band, why it was flagged, and NEW / STRONGER
+  - a likely-innocent summary and the limits
+
+**Compare (PDF)** puts two Sweeps side by side (for example Baseline against Room) for the phone's
+radios.
+
+### Email report + raw data
+
+Attaches the PDF report, the raw sweep data (CSV and JSON lines) and one SDR signal list per receiver.
+Only email apps are offered. On an offline phone the email app keeps the message in its outbox and sends
+it once the phone is online. This needs an email account already set up on the phone.
+
+### File names
+
+Every exported file starts with `TSCM-Sweep-`:
+
+| File | Example |
+|---|---|
+| Report | `TSCM-Sweep-report-20261126-100924.pdf` / `.txt` |
+| Compare | `TSCM-Sweep-compare-….pdf` / `.txt` |
+| Sweep raw data | `TSCM-Sweep-data-<name>-….csv` / `.jsonl` / `.kml` / `.gpx` |
+| WiGLE format | `TSCM-Sweep-data-wigle-….csv` |
+| SDR signal list | `TSCM-Sweep-sdr-24M-1.7G-….csv`, `TSCM-Sweep-sdr-1M-6G-….csv` |
+| Map / log / settings | `TSCM-Sweep-map-…`, `TSCM-Sweep-log-…`, `TSCM-Sweep-settings-….json` |
+
+The SDR CSV columns are: `frequency_mhz, peak_db, floor_db, snr_db, width_khz, hits, first_seen,
+last_seen, baseline, priority, band, threat, notes`.
+
+---
+
+## The TSCM frequency plan
+
+External SDR signals are ranked using two lists, kept apart in
+[`TscmFrequencyPlan.kt`](app/src/main/java/com/redonecollective/sitr/domain/TscmFrequencyPlan.kt):
+
+1. **The TSCM frequency guide** (Red One Collective's practical guide to the tscm.com low-threat bug
+   frequency table): 31 bands from ELF to 2.5 GHz with threat ratings, about 85 flagged channels, the
+   hottest bug segments, camera and clock harmonic patterns, common innocent sources, and the three-pass
+   scan method. Only the guide's content is included, not the full ~2,500-channel table.
+   Source PDF: [`docs/reference/TSCM-frequency-guide.pdf`](docs/reference/TSCM-frequency-guide.pdf).
+2. **The Red One list**: modern additions the guide predates. Matches are marked "(Red One list)".
+   - cellular uplink bands (600, 700, FirstNet, 850, AWS, PCS, 2.5 GHz, C-band/CBRS)
+   - DECT 6.0, 1.2 GHz and 5.8 GHz analog video
+   - a GPS jammer watch
+   - common indoor innocent emitters
+
+   Full table: [`docs/reference/red-one-frequency-additions.md`](docs/reference/red-one-frequency-additions.md).
+
+How a signal is ranked: band threat, hottest segment, listed channel, harmonic match (up to the 40th
+multiple), modern-band match, strength above floor, and NEW / STRONGER against the baseline add
+priority. Likely-innocent sources and receiver spurs lower it. Only signals heard in two or more scans
+count when two or more scans were run.
+
+The Red One allocations are US allocations from general knowledge. Verify them against the FCC tables
+before relying on them in client reports.
+
+---
+
+## Cellular downgrade alerts
+
+The app watches the phone's own cellular connection:
+
+- **New cell at a learned place**: a cell the place has never used before.
+- **Drop to 2G or 3G** at a place that has only used 4G/5G.
+- **Any 2G connection (US)**: every major US carrier has retired 2G (T-Mobile last, August 2026), so a
+  2G connection anywhere is unusual. This alert needs no learned place or GPS fix and can be switched
+  off in the cell settings.
+
+These alerts report a **change in this phone's connection**. A stock Android app cannot see the network's
+signaling, so an alert cannot confirm a cell-site simulator. It can also be roaming near a border or a
+network fault.
+
+---
+
+## Offline by design
+
+The app has no code that contacts the internet. It works with no SIM, no Wi-Fi and no mobile data.
+
+| Normally online | In SITR |
+|---|---|
+| App updates | Install a newer `SITR-<version>.apk` by hand |
+| Signature catalog updates | **Settings → Signatures → Import** a file |
+| Street maps | **Settings → Maps → Import map file** (raster `.mbtiles`) |
+| Known-camera lists | **Settings → Known cameras → Choose file** (GeoJSON, plain or `.gz`) |
+| Street names in reports | Not used; reports show coordinates |
+
+**About the INTERNET permission.** Android requires it for *any* network connection, even one that
+never leaves the phone. SITR keeps it only for two local links:
+
+1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
+2. the optional TAK feed, if an operator turns it on and enters an address on a local network
+
+The "install other apps" permission has been removed.
+
+**Offline maps.** Build an MBTiles file (PNG or JPEG tiles) for your area on a computer with QGIS or
+Mobile Atlas Creator, from a map source whose terms allow offline use, and copy it to the phone.
+
+---
+
+## Hardware setup
+
+### Phone or tablet
+- Android 10 or newer with Bluetooth LE.
+- USB host (OTG) support for external receivers. Some tablets have an **OTG switch** in Settings that
+  turns itself off after a few minutes.
+
+### 24 MHz – 1.7 GHz receiver (RTL-SDR type)
+1. Install the free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`). On an offline phone, get its APK
+   while online and sideload it.
 2. Plug the receiver in with a USB-C OTG adapter.
-3. Choose **External SDR · 24 MHz – 1.7 GHz** as the receiver, then open **Spectrum** from the header.
-4. Connect, start a sweep, optionally save a baseline outside the room, then sweep the room. Save the signal list as CSV for analysis.
+3. Choose **External SDR · 24 MHz – 1.7 GHz**, open **Spectrum** from the header, tap **Connect
+   receiver**.
 
-## External SDR (1 MHz – 6 GHz, HackRF One and compatible)
+### 1 MHz – 6 GHz receiver (HackRF One / PortaPack)
+1. **PortaPack:** choose **HackRF mode** on the PortaPack *before* plugging in. In its normal menus it
+   does not appear as a receiver over USB.
+2. Use a **data** cable. Many micro-USB cables are charge-only.
+3. Plug in through an OTG adapter. A plain HackRF draws about 500 mA, so use a **powered OTG hub** if
+   the device drops out.
+4. Choose **External SDR · 1 MHz – 6 GHz**, open **Spectrum**, tap **Connect receiver**, and allow USB
+   access.
+5. Close other SDR apps first. Only one app can use the receiver at a time.
 
-1. Plug the receiver in through a **powered** USB-C OTG hub (it draws about 500 mA).
-2. Choose **External SDR · 1 MHz – 6 GHz** as the receiver, open **Spectrum**, tap **Connect receiver** and allow USB access.
-3. No driver app is needed; the app talks to the receiver directly over USB (receive only, RF amp off).
+If the receiver is not found, the Spectrum screen lists what the tablet sees on USB:
+- **"No USB devices at all"** means a cable, adapter or OTG problem.
+- **"HackRF-family device … not in receiver mode"** means switch the PortaPack to HackRF mode.
 
-Hits are ranked with the TSCM frequency plan in `domain/TscmFrequencyPlan.kt`.
+### Scan settings
+- **Sweep presets:** full range, hottest bug segments only (fastest), or 36 MHz – 1.5 GHz.
+- **Gain:** automatic or manual.
+- **Threshold:** how far above the noise floor a signal must be. The default is 10 dB for the 24 MHz –
+  1.7 GHz receiver and 14 dB for the 1 MHz – 6 GHz receiver.
 
-## Roadmap
+---
 
-1. Renamed, rebranded fork (this build).
-2. Offline only: remove update check, catalog download, online maps and place names.
-3. Stricter US cellular downgrade alerts (any 2G camp, now that US 2G is retired).
-4. Signed offline license files for the subscription.
-5. TSCM sweep mode (baseline vs. room) and a TSCM signature overlay.
+## Installing
 
-`docs/reference/` holds Fieldwatch's design notes, kept for reference while porting.
+1. Download the latest build from the repository's **Actions** tab: latest successful run →
+   **Artifacts** → `SITR-<version>`. It is a zip containing `SITR-<version>.apk`. You must be signed in
+   to GitHub.
+2. Copy the APK to the phone (USB, SD card) and open it with the Files app. Allow "install unknown apps"
+   for the Files app if asked.
+3. On first launch: read and accept the disclaimer, grant permissions (location, nearby devices,
+   notifications, physical activity), then choose a mode.
+
+Each build is numbered automatically (`SITR-0.1.N`) and installs over the previous one.
+
+---
+
+## Data, privacy and deleting data
+
+- Everything stays **on the phone** unless the operator exports, shares or emails it.
+- Exports and reports can contain location and device data. **Treat them as operationally sensitive.**
+- **Smart Summary** builds a prompt from scan data for pasting into an AI chat app. Pasting it sends
+  that data to whichever AI service is used, so consider client confidentiality before using it.
+- **Settings → Delete data:**
+  - **Clear cache** removes temporary files (shared PDFs, pending exports, old map pictures).
+  - **Delete all data and reset** erases every sweep, report, log, learned cell and place, trusted
+    network, signature edit, offline map, camera list and setting, then closes the app. You must type
+    DELETE to confirm. This cannot be undone.
+
+---
+
+## Limitations
+
+- **Phone radios** see only Wi-Fi and Bluetooth devices that are switched on and advertising, plus the
+  phone's own cellular connection and GPS. Randomized, asleep, cellular-only or OS-hidden radios may not
+  appear.
+- **External SDRs** see only their frequency range, one slice at a time. Hopping, burst and digital
+  transmitters can be missed; strong signals can hide weak ones; consumer receivers produce spurs and
+  images.
+- **Nothing is detected if it is not transmitting**: recorders that store locally, devices switched off
+  or waiting, wired microphones, devices using phone, network or power lines, optical or infrared
+  methods, and spyware.
+- **Identification is not confirmation.** A listed channel, high-threat band or signature match is a
+  lead to confirm, not proof of surveillance.
+- SDR results are held in memory for the current Sweep and are lost if the app closes before the report
+  is made.
+
+---
+
+## Disclaimer
+
+*This is the disclaimer shown on first launch.*
+
+**Signals in the Room: Important Disclaimer and Limitations**
+
+Please read this before you use Signals in the Room. By using the application, you confirm that you
+have read and understood these limits.
+
+**What this tool is**
+
+Signals in the Room works with this phone's built-in radios and, where supported, commercial
+off-the-shelf (COTS) software-defined radios (SDRs). These are low-cost, general-purpose radio
+receivers. The application uses them to look for radio signals in your area and show them to you. It
+can help you notice unusual radio activity and learn about the radio environment around you.
+
+It is not a complete bug-sweeping (TSCM) system. Do not treat it as one.
+
+**What these radios can't do (in plain terms)**
+
+1. **They only hear part of the radio spectrum.** Each radio can only tune within a set range of
+   frequencies. Surveillance devices can use frequencies above, below or between the ranges your
+   hardware covers. If a device transmits where your radio can't listen, this application won't see it.
+2. **They look through a narrow window and sweep it across the spectrum.** An SDR can only watch a
+   small slice of the spectrum at any moment, so it has to step across a wide range one slice at a time.
+   A device that sends short bursts, transmits only at certain times or hops between frequencies can
+   transmit while the radio is looking somewhere else. It can be missed completely.
+3. **Strong signals can hide weak ones.** Wi-Fi, cell towers, Bluetooth, broadcast stations and other
+   strong nearby signals can drown out a weak or well-hidden transmitter. Consumer-grade radios also
+   create "ghost" signals of their own. These are false readings that look real but aren't. The tool
+   can miss real threats, and it can also flag things that aren't threats.
+4. **Many bugs blend in with normal signals.** Modern surveillance devices often use the same
+   technology as everyday electronics: Wi-Fi, Bluetooth, cellular (4G/5G) or other common protocols. To
+   a basic receiver, a hidden bug can look just like a phone, a smart speaker or a laptop.
+5. **A device that isn't transmitting can't be found.** This tool only detects devices that are
+   actively sending radio signals at the time of the scan. It cannot detect:
+   - recorders that store audio or video and don't transmit
+   - devices that are switched off, asleep, or set to transmit later or on command
+   - wired microphones, or devices that send data over phone, network or power lines
+   - optical, infrared, laser or other non-radio methods
+   - compromised phones, computers or software (spyware)
+   - physically hidden devices that are emitting nothing at the moment
+6. **Results depend on the person and the place.** Accuracy depends on the radio hardware, antennas,
+   settings, the building, interference and how experienced the operator is. Two scans of the same room
+   can give different results.
+
+**Why this is not a complete solution**
+
+A professional Technical Surveillance Countermeasures (TSCM) inspection uses far more than a radio
+receiver. Experienced practitioners typically combine:
+
+- professional-grade spectrum analyzers with much wider coverage, better sensitivity and the ability to
+  capture fast or hidden signals
+- non-linear junction detectors (NLJD), which find electronics even when they're switched off
+- thermal imaging, and inspection of phone, network and power lines
+- a careful hands-on physical search
+- the training and experience to tell a real threat from normal background activity
+
+Signals in the Room does none of these things. If the scan finds nothing, that does not mean your space
+is free of surveillance devices.
+
+**When to call a professional**
+
+If you have a real reason to believe you are being monitored, contact an experienced, reputable TSCM
+professional. Examples include legal disputes, business negotiations, stalking or harassment,
+high-value information, or personal safety concerns.
+
+- Ask about their training, experience, equipment and references.
+- If you suspect a device, avoid discussing your concerns in the space you think is compromised, or on
+  devices you think are compromised.
+- If you believe you're in danger, contact law enforcement.
+
+**Legal notice**
+
+- Laws on receiving, monitoring, recording or decoding radio signals differ by country, state and
+  locality. You are responsible for knowing and following the laws that apply to you.
+- This application is intended for receiving only. Do not use any connected hardware to transmit or jam
+  signals. Jamming is illegal in most jurisdictions.
+- Use this tool only on property you own or are authorized to inspect.
+
+**No warranty and limitation of liability**
+
+Signals in the Room is provided "as is," without warranties of any kind, express or implied. That
+includes any warranty of accuracy, completeness or fitness for a particular purpose. The developers make
+no guarantee that the application will detect any particular device, signal or threat. To the fullest
+extent permitted by law, the developers are not liable for any loss, damage or harm resulting from the
+use of this application or from relying on its results.
+
+### Report disclaimer
+
+Every report begins with this paragraph, followed by the limits above in report form:
+
+> This tool is not a complete bug sweep. It uses consumer-grade radios that only hear part of the radio
+> spectrum, can miss short or hidden transmissions, and cannot detect devices that are off, recording
+> locally, wired, or using non-radio methods. A clean result does not mean your space is free of
+> surveillance devices. If you have a genuine concern, contact an experienced TSCM professional. Anyone
+> relying on this report accepts these limitations and the full disclaimer.
+
+---
+
+## Building from source
+
+- **Stack:** Kotlin 2.0, Jetpack Compose (Material 3), Gradle 8.11, Android Gradle Plugin 8.7, JDK 17.
+  `minSdk` 29, `targetSdk` 35.
+- **App ID:** `com.redonecollective.sitr`
+- **CI:** every push to `main` runs the unit tests and builds a debug APK
+  ([`.github/workflows/android.yml`](.github/workflows/android.yml)).
+- **Versioning:** `versionName` is `0.1.<GitHub run number>` and `versionCode` is the run number.
+  Change the base (`0.1`) in `app/build.gradle.kts` for a new release line.
+- **Local build:**
+
+  ```bash
+  ./gradlew testDebugUnitTest   # unit tests
+  ./gradlew assembleDebug       # app/build/outputs/apk/debug/SITR-0.1.0.apk
+  ```
+
+---
+
+## Repository layout
+
+```
+app/src/main/java/com/redonecollective/sitr/
+  domain/            Models, signatures, cell watch, reports, TscmFrequencyPlan, disclaimer
+  domain/sdr/        FFT, sweep planning, peak finding, ranking, RF report model
+  data/              Stores, PDF writer, offline maps (MBTiles), SDR drivers
+                     (RtlTcpClient, HackRfUsb), camera-list import
+  radio/             Phone Wi-Fi / Bluetooth / cell / GPS scanning service
+  ui/                Compose screens, mode picker, Spectrum screen, view-models
+app/src/test/        Unit tests
+dist/                Signature catalog baseline (RSI format)
+docs/reference/      Frequency guide PDF, Red One additions, Fieldwatch design notes
+scripts/             build_lookups.py (rebuilds the vendor lookup tables)
+```
+
+---
+
+## Licensing and attribution
+
+Copyright (c) 2026 Red One Collective.
+
+Signals in the Room is based on **[Fieldwatch](https://github.com/OffGridPete/Fieldwatch)**, Copyright
+(c) 2026 Off Grid Pete LLC, used under the **MIT License** (see [`LICENSE`](LICENSE)). Fieldwatch is a
+trademark of Off Grid Pete LLC. This product is not made, endorsed or reviewed by them.
+
+Third-party material (details in [`NOTICE`](NOTICE)):
+
+| Component | License / terms |
+|---|---|
+| AndroidX, Kotlin, kotlinx libraries | Apache License 2.0 |
+| Vendor lookup tables (`radiodb.bin`) | IEEE Registration Authority and Bluetooth SIG terms; rebuild with `scripts/build_lookups.py` |
+| Fast Pair model names (`FastPairModels.kt`) | Compiled by the Fieldwatch author; **not** covered by the MIT grant |
+| Carrier names (`CellPlmnData.kt`) | Android Open Source Project, Apache License 2.0 |
+| Inter typeface | SIL Open Font License 1.1 |
+
+The HackRF driver is original code written from HackRF's documented USB interface; no GPL library is
+included.
+
+---
+
+## Known gaps and roadmap
+
+- SDR baseline is a separate tap ("Use as baseline"); planned to happen automatically during a Baseline sweep.
+- The Compare PDF covers phone radios only; an RF new/stronger table is planned.
+- SDR results are kept in memory for the current Sweep; saving them with each Sweep is planned.
+- Light "cover" theme pending device screenshots.
+- Release builds signed with a Red One key, published on the GitHub Releases page.
+- Pluto-type (AD9363) receivers: possible, not started.
+
+---
+
+*Signals in the Room is a field aid. Results do not constitute a full TSCM sweep.*
