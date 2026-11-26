@@ -109,7 +109,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
 
     /** Follows the receiver picked in Settings. Switching drops any open connection. */
     fun setReceiver(receiver: ReceiverSource) {
-        if (receiver == _ui.value.receiver || receiver == ReceiverSource.PHONE) return
+        if (receiver == _ui.value.receiver || !receiver.isSdr) return
         disconnect()
         val st = storeFor(receiver)
         _ui.update {

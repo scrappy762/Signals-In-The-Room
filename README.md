@@ -78,7 +78,8 @@ It is one layer of an inspection, not the whole inspection.
 
 1. **Listening.** While scanning is on, the app keeps listening with the phone's radios in the
    background: Wi-Fi beacons, Bluetooth advertisements, the serving cell and its neighbors, and GPS. It
-   **only listens**. It never connects to, transmits to or interferes with other devices.
+   is **passive by default**: it never connects to, transmits to or interferes with other devices. The
+   one exception is the optional [Network Check](#network-check), which the operator runs by hand.
 2. **Identifying.** Each radio is matched against the signature catalog (maker IDs, Bluetooth service
    IDs, names and broadcast patterns). A match gives a likely device type and a note on what it means.
 3. **Recording a Sweep.** A **Sweep** is a named time window. Starting one does not change the radios.
@@ -122,6 +123,7 @@ frequency range.
 | **Phone Wi-Fi / Bluetooth · 2.4 & 5 GHz** | The phone itself | Built in | Device names and makers, signatures, trackers, cell and GPS watch |
 | **External SDR · 24 MHz – 1.7 GHz** | RTL-SDR type USB dongles (R820T/R828D) | Free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`) | VHF/UHF bugs, body wires, 315/433/915 MHz devices, L-band video, 850 MHz cellular |
 | **External SDR · 1 MHz – 6 GHz** | HackRF One and compatibles, including PortaPack in HackRF mode | Direct USB, built-in driver | Everything above plus HF, 1.9 GHz DECT, 2.4 and 5.8 GHz video, cellular uplinks |
+| **Network Check · devices on joined Wi-Fi** | None: the phone joins the site's Wi-Fi | The joined Wi-Fi network | Devices on that network, camera-like ones flagged ([details](#network-check)) |
 
 The phone's Wi-Fi and Bluetooth keep scanning whichever receiver is selected. External receivers are
 used **receive only**: the 1 MHz – 6 GHz receiver is only ever set to receive, with its RF amplifier
@@ -129,6 +131,32 @@ off, and the app contains no transmit code.
 
 Each external receiver keeps its own results during a Sweep. You can scan with one, disconnect, scan
 with the other, and both appear in the same report.
+
+### Network Check
+
+Join the site's Wi-Fi (a hotel room's guest network, an office network with the client's permission),
+pick **Network Check** as the receiver and open it from the header (network icon). **Run check** lists
+the devices on that network and flags camera-like ones. The results become a **Network Check** section
+in the current Sweep's report, and a `TSCM-Sweep-network-….csv` file in the email.
+
+What it does, in about 10–20 seconds on a /24 network:
+
+1. **Asks devices to announce themselves:** UPnP/SSDP discovery and ONVIF WS-Discovery, the protocol IP
+   cameras answer.
+2. **Checks each address** on the subnet (capped at the /24 around the phone) for a short list of ports:
+   web (80, 443, 8080), video streams (RTSP 554/8554, RTMP 1935), and common camera services (8000,
+   8899, 34567, 37777, Tuya 6668). A refused connection still counts as a device being there.
+3. **Reads names:** one web page title and server banner, one RTSP `OPTIONS` reply, and the UPnP device
+   description (friendly name, maker, model).
+4. **Flags camera-like devices:** an ONVIF reply, an RTSP server, a known camera maker, a camera-style
+   page or device type, or camera-vendor ports.
+
+It is an **active** check: it sends packets on the network, so it asks for confirmation the first time
+and should only be used on networks you are allowed to use. It never logs in, guesses passwords or
+captures anyone's traffic. Android 10 and later do not let apps read the network's MAC address table, so
+devices are named from what they announce rather than by hardware maker. Devices on a different or hidden
+network, devices that block discovery and networks with client isolation will not show up; the SITR RX-1
+Wi-Fi sensor covers those.
 
 ---
 
@@ -184,7 +212,8 @@ radios.
 
 ### Email report + raw data
 
-Attaches the PDF report, the raw sweep data (CSV and JSON lines) and one SDR signal list per receiver.
+Attaches the PDF report, the raw sweep data (CSV and JSON lines), one SDR signal list per receiver and
+the Network Check results when a check was run.
 Only email apps are offered. On an offline phone the email app keeps the message in its outbox and sends
 it once the phone is online. This needs an email account already set up on the phone.
 
@@ -199,6 +228,7 @@ Every exported file starts with `TSCM-Sweep-`:
 | Sweep raw data | `TSCM-Sweep-data-<name>-….csv` / `.jsonl` / `.kml` / `.gpx` |
 | WiGLE format | `TSCM-Sweep-data-wigle-….csv` |
 | SDR signal list | `TSCM-Sweep-sdr-24M-1.7G-….csv`, `TSCM-Sweep-sdr-1M-6G-….csv` |
+| Network Check | `TSCM-Sweep-network-….csv` |
 | Map / log / settings | `TSCM-Sweep-map-…`, `TSCM-Sweep-log-…`, `TSCM-Sweep-settings-….json` |
 
 The SDR CSV columns are: `frequency_mhz, peak_db, floor_db, snr_db, width_khz, hits, first_seen,
@@ -267,6 +297,7 @@ never leaves the phone. SITR keeps it only for two local links:
 
 1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
 2. the optional TAK feed, if an operator turns it on and enters an address on a local network
+3. the optional Network Check, which talks only to devices on the Wi-Fi network the phone has joined
 
 The "install other apps" permission has been removed.
 

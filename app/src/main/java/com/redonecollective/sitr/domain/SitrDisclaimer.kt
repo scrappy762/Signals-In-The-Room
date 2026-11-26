@@ -9,8 +9,9 @@ object SitrDisclaimer {
     const val PURPOSE =
         "Signals in the Room is a mobile technical surveillance countermeasures (TSCM) aid. " +
             "It lists and flags radio signals that this phone's own Wi-Fi, Bluetooth, cellular " +
-            "and GPS receivers can hear. It only listens; it does not transmit to, connect to " +
-            "or interfere with other devices."
+            "and GPS receivers can hear. It is passive by default: it does not transmit to, connect to " +
+            "or interfere with other devices. The optional Network Check is the one exception: it sends " +
+            "discovery requests on a Wi-Fi network the operator has joined."
 
     /** The core warning. Same words in the app and in every report. */
     const val NOT_A_FULL_SWEEP =

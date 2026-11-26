@@ -43,6 +43,25 @@ data class DebriefSection(
     val after: String = "",
     /** External SDR results drawn as a summary box, spectrum chart and table. [body] is the text copy. */
     val rf: RfReport? = null,
+    /** Network Check results drawn as a summary box and device table. [body] is the text copy. */
+    val net: NetReport? = null,
+)
+
+/** One device row in the Network Check table. */
+data class NetRow(
+    val ip: String,
+    val name: String,
+    val services: String,
+    val why: String,
+    /** Camera-like. */
+    val flagged: Boolean,
+)
+
+/** Structured Network Check section for the PDF. */
+data class NetReport(
+    val facts: List<Pair<String, String>>,
+    val rows: List<NetRow>,
+    val limits: String,
 )
 
 /** One priority signal row in the RF section table. */
