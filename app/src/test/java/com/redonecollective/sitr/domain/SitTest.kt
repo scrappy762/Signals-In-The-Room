@@ -185,7 +185,7 @@ class SitTest {
             window = window,
         )
         assertTrue(doc.heading.contains("lot"))
-        assertTrue(doc.windowLine.contains("sit lot"))
+        assertTrue(doc.windowLine.contains("sweep lot"))
         assertTrue(doc.disclaimer.contains("named session"))
         assertFalse(doc.windowLine.contains("last 15 minutes"))
     }
@@ -668,7 +668,7 @@ class SitTest {
         assertFalse(mine.alert)
         assertTrue(mine.body.contains("11:22:33:44:55:66"))
         assertTrue(mine.body.contains("bag tag"))
-        assertTrue(mine.body.contains("Marked mine. With you the whole sit."))
+        assertTrue(mine.body.contains("Marked mine. With you the whole sweep."))
         assertTrue(mine.body.contains("AA:BB:CC:DD:EE:01"))
         assertTrue(mine.body.contains("\n    Marked mine."))
         assertFalse(mine.body.contains("11:22:33:44:55:77"))
@@ -720,7 +720,7 @@ class SitTest {
         assertTrue(doc.sections.none { it.title == "Possible trackers with you" })
         assertTrue(doc.sections.none { it.title == "Possible tail" })
         assertFalse(doc.takeaway.contains("11:22:33:44:55:66"))
-        assertTrue(doc.sections.single { it.title == "Marked mine" }.body.contains("With you the whole sit."))
+        assertTrue(doc.sections.single { it.title == "Marked mine" }.body.contains("With you the whole sweep."))
         assertTrue(doc.sections.single { it.title == "Executive summary" }.body.contains("1 marked mine"))
     }
 
@@ -754,7 +754,7 @@ class SitTest {
         assertFalse(doc.trackingAlert)
         assertTrue(doc.sections.none { it.title == "Possible tail" })
         val body = doc.sections.single { it.title == "Marked mine" }.body
-        assertTrue(body.contains("First heard after the sit started and stayed with the path."))
+        assertTrue(body.contains("First heard after the sweep started and stayed with the path."))
     }
 
     @Test

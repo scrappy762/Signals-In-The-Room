@@ -421,7 +421,7 @@ internal object CatalogDecodes {
                 liveEmphasis = listOf("0"),
                 enumNotes = mapOf(
                     "0" to "Separated from its owner. The address can hold still for about a day.",
-                    "1" to "Near its owner. With you the whole sit, this is often your own tag. First heard after the sit started, it is more often someone who joined with their own keys.",
+                    "1" to "Near its owner. With you the whole sweep, this is often your own tag. First heard after the sweep started, it is more often someone who joined with their own keys.",
                 ),
             ),
         ),

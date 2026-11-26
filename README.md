@@ -28,6 +28,12 @@ the external SDR driver on this phone (127.0.0.1) and an optional TAK feed on a 
 3. Choose **External SDR · 24 MHz – 1.7 GHz** as the receiver, then open **Spectrum** from the header.
 4. Connect, start a sweep, optionally save a baseline outside the room, then sweep the room. Save the signal list as CSV for analysis.
 
+## External SDR (1 MHz – 6 GHz, HackRF One and compatible)
+
+1. Plug the receiver in through a **powered** USB-C OTG hub (it draws about 500 mA).
+2. Choose **External SDR · 1 MHz – 6 GHz** as the receiver, open **Spectrum**, tap **Connect receiver** and allow USB access.
+3. No driver app is needed; the app talks to the receiver directly over USB (receive only, RF amp off).
+
 Hits are ranked with the TSCM frequency plan in `domain/TscmFrequencyPlan.kt`.
 
 ## Roadmap

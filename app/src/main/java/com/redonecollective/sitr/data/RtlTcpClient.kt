@@ -13,7 +13,7 @@ import java.nio.ByteBuffer
  * The free "Rtl-sdr driver" app (marto.rtl_tcp_andro, the same driver RF Analyzer and SDR Touch
  * use) owns the USB receiver and serves unsigned 8-bit I/Q on 127.0.0.1. Nothing leaves the phone.
  */
-class RtlTcpClient(private val port: Int = PORT) {
+class RtlTcpClient(private val port: Int = PORT) : SdrSource {
     companion object {
         const val PORT = 14423
         const val DRIVER_PACKAGE = "marto.rtl_tcp_andro"
@@ -38,7 +38,9 @@ class RtlTcpClient(private val port: Int = PORT) {
     var tuner: String = ""
         private set
 
-    val connected: Boolean get() = socket?.isConnected == true && socket?.isClosed == false
+    override val name: String get() = tuner
+
+    override val connected: Boolean get() = socket?.isConnected == true && socket?.isClosed == false
 
     @Throws(IOException::class)
     fun connect(timeoutMs: Int = 3_000) {
@@ -72,7 +74,7 @@ class RtlTcpClient(private val port: Int = PORT) {
         output = s.getOutputStream()
     }
 
-    fun close() {
+    override fun close() {
         runCatching { socket?.close() }
         socket = null
         input = null
@@ -86,30 +88,18 @@ class RtlTcpClient(private val port: Int = PORT) {
         synchronized(this) { out.write(buf); out.flush() }
     }
 
-    fun setFrequency(hz: Long) = send(CMD_FREQ, hz.toInt())
-    fun setSampleRate(rate: Int) = send(CMD_RATE, rate)
+    override fun setFrequency(hz: Long) = send(CMD_FREQ, hz.toInt())
+    override fun setSampleRate(rate: Int) = send(CMD_RATE, rate)
     fun setPpm(ppm: Int) = send(CMD_PPM, ppm)
 
     /** Auto gain, or manual gain in tenths of a dB (e.g. 296 = 29.6 dB). */
-    fun setGain(auto: Boolean, tenthDb: Int) {
+    override fun setGain(auto: Boolean, tenthDb: Int) {
         send(CMD_GAIN_MODE, if (auto) 0 else 1)
         send(CMD_AGC, if (auto) 1 else 0)
         if (!auto) send(CMD_GAIN, tenthDb)
     }
 
-    @Throws(IOException::class)
-    fun readFully(buf: ByteArray, len: Int = buf.size) {
+    override fun readFully(buf: ByteArray, len: Int) {
         (input ?: throw IOException("Not connected")).readFully(buf, 0, len)
-    }
-
-    /** Throw away [bytes] of samples, e.g. those captured before the tuner settled. */
-    @Throws(IOException::class)
-    fun skip(bytes: Int, scratch: ByteArray) {
-        var left = bytes
-        while (left > 0) {
-            val n = minOf(left, scratch.size)
-            readFully(scratch, n)
-            left -= n
-        }
     }
 }

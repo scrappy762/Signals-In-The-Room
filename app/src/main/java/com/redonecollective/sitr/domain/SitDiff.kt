@@ -195,7 +195,7 @@ object SitDiff {
         val both = thisKeys.intersect(secondKeys)
         val ramNote = if (thisSit.ram || second.ram) {
             "Last 15 minutes is the Live RAM set (about 400 radios). " +
-                "A named sit keeps up to ${Sit.RADIO_CAP}. Counts are not the same net."
+                "A named sweep keeps up to ${Sweep.RADIO_CAP}. Counts are not the same net."
         } else {
             null
         }
@@ -207,8 +207,8 @@ object SitDiff {
             next(),
             "Windows",
             buildString {
-                append(sideBlock("This sit", thisSit))
-                append(sideBlock("Second sit", second))
+                append(sideBlock("This sweep", thisSit))
+                append(sideBlock("Second sweep", second))
                 if (ramNote != null) {
                     appendLine(ramNote)
                     appendLine()
@@ -250,20 +250,20 @@ object SitDiff {
             onProgress(start + (end - start) * fraction.coerceIn(0f, 1f))
         }
         sections += rosterSection(
-            next(), "Only in this sit (${onlyThis.size})", onlyThis, byKey, showAllRadios, span(0.08f, 0.40f),
+            next(), "Only in this sweep (${onlyThis.size})", onlyThis, byKey, showAllRadios, span(0.08f, 0.40f),
         )
         sections += rosterSection(
-            next(), "Only in second sit (${onlySecond.size})", onlySecond, byKey, showAllRadios, span(0.40f, 0.68f),
+            next(), "Only in second sweep (${onlySecond.size})", onlySecond, byKey, showAllRadios, span(0.40f, 0.68f),
         )
         sections += bothSection(
             next(), "In both (${both.size})", both, thisSit, second, byKey, showAllRadios, span(0.68f, 0.98f),
         )
         val meta = buildList {
-            add("This sit" to thisSit.name)
-            add("Second sit" to second.name)
+            add("This sweep" to thisSit.name)
+            add("Second sweep" to second.name)
             add("This radios" to thisSit.radios.size.toString())
             add("Second radios" to second.radios.size.toString())
-            if (ramNote != null) add("Caps" to "RAM ~400 vs sit ${Sit.RADIO_CAP}")
+            if (ramNote != null) add("Caps" to "RAM ~400 vs sweep ${Sweep.RADIO_CAP}")
         }
         val figure = AircraftTrail.applyWalk(
             AircraftTrail.applyWalk(
@@ -286,8 +286,8 @@ object SitDiff {
             sections = sections,
             extraAttention = extraHits,
             heading = "TSCM SWEEP COMPARE",
-            pdfKicker = "SIT COMPARE",
-            pdfTitle = "Sit compare",
+            pdfKicker = "SWEEP COMPARE",
+            pdfTitle = "Sweep compare",
             pathFigure = figure,
             extraFigures = extraFigures,
         )
@@ -320,7 +320,7 @@ object SitDiff {
             if (gnss.isNotEmpty()) {
                 append(" A red diamond is where this phone was during a GNSS detection. ")
                 if (gnss.any { it.secondary }) {
-                    append("A blue diamond is the second sit. ")
+                    append("A blue diamond is the second sweep. ")
                 }
                 append("The Path key has the time and what changed. ")
                 append("It does not say where the interference came from.")
@@ -393,7 +393,7 @@ object SitDiff {
         val dots = points
         val all = tracks.flatMap { it.samples }
         val cap = if (tracks.size == 2) {
-            "Two walks on one north-up frame. Blue = this sit. Slate = second sit. $pinNote"
+            "Two walks on one north-up frame. Blue = this sweep. Slate = second sweep. $pinNote"
         } else {
             "North-up. Line is this phone. $pinNote"
         }
@@ -457,7 +457,7 @@ object SitDiff {
         val net = if (side.ram) {
             "last 15 minutes in memory (about 400 radios)"
         } else {
-            "named window (up to ${Sit.RADIO_CAP})"
+            "named window (up to ${Sweep.RADIO_CAP})"
         }
         return "$heading: ${side.name}\n${side.radios.size} radios · $net\n"
     }
@@ -476,7 +476,7 @@ object SitDiff {
                 note = where,
             )
         }
-        return hits(onlyThis, "Only in this sit.") + hits(onlySecond, "Only in second sit.")
+        return hits(onlyThis, "Only in this sweep.") + hits(onlySecond, "Only in second sweep.")
     }
 
     private fun presenceChart(
@@ -497,9 +497,9 @@ object SitDiff {
         return ReportChart(
             split = true,
             rows = listOf(
-                row("Only in this sit", onlyThis),
+                row("Only in this sweep", onlyThis),
                 row("In both", both),
-                row("Only in second sit", onlySecond),
+                row("Only in second sweep", onlySecond),
             ),
         )
     }
@@ -717,7 +717,7 @@ object SitDiff {
         (thisSit.radios + second.radios).distinctBy { it.key }.count { it.mine }
 
     private fun compareTakeaway(onlyThis: Int, onlySecond: Int, both: Int, mine: Int): String {
-        val counts = "$onlyThis only in this sit · $onlySecond only in the second · $both in both."
+        val counts = "$onlyThis only in this sweep · $onlySecond only in the second · $both in both."
         return if (mine > 0) "$counts · $mine marked mine." else counts
     }
 
@@ -781,8 +781,8 @@ object SitDiff {
     private fun markedMineSection(thisSit: Side, second: Side): String? {
         fun where(key: String): String = when {
             key in thisSit.keys && key in second.keys -> "both"
-            key in thisSit.keys -> "this sit"
-            else -> "second sit"
+            key in thisSit.keys -> "this sweep"
+            else -> "second sweep"
         }
         val rows = (thisSit.radios + second.radios).distinctBy { it.key }.filter { it.mine }
         if (rows.isEmpty()) return null
@@ -804,8 +804,8 @@ object SitDiff {
     private fun observerNotesSection(thisSit: Side, second: Side): String? {
         fun where(key: String): String = when {
             key in thisSit.keys && key in second.keys -> "both"
-            key in thisSit.keys -> "this sit"
-            else -> "second sit"
+            key in thisSit.keys -> "this sweep"
+            else -> "second sweep"
         }
         val rows = (thisSit.radios + second.radios)
             .distinctBy { it.key }

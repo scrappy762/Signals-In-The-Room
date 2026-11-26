@@ -16,6 +16,24 @@ object TscmFrequencyPlan {
     /** How hard the guide says to look at a band. Wording mapped from the guide, not measured. */
     enum class Threat { EXTREME, HIGH, MODERATE, LOW }
 
+    /** Where an entry comes from, so reports can say which list matched. */
+    enum class Source(val label: String) {
+        GUIDE("frequency guide"),
+        RED_ONE("Red One list"),
+    }
+
+    /** Kinds of Red One additions, which change how a hit is scored. */
+    enum class Kind {
+        /** Phone-to-tower uplink: phones, and cellular bugs and trackers, transmit here in bursts. */
+        CELL_UPLINK,
+        /** Analog video and camera links. */
+        VIDEO,
+        /** DECT cordless audio: baby monitors and DECT bugs. */
+        DECT,
+        /** GPS/GNSS band: narrow is satellites, wide energy can be a jammer. */
+        GNSS,
+    }
+
     data class Band(
         /** The guide author's own band name (not ITU). */
         val name: String,
@@ -23,6 +41,8 @@ object TscmFrequencyPlan {
         val endHz: Long,
         val threat: Threat,
         val expect: String,
+        val source: Source = Source.GUIDE,
+        val kind: Kind? = null,
     ) {
         operator fun contains(hz: Long): Boolean = hz in startHz until endHz
     }
@@ -51,7 +71,12 @@ object TscmFrequencyPlan {
     /** A crystal and its harmonics. A hit near n × [baseHz] points at the circuit named. */
     data class Harmonic(val baseHz: Long, val name: String, val meaning: String)
 
-    data class InnocentSource(val startHz: Long, val endHz: Long, val source: String)
+    data class InnocentSource(
+        val startHz: Long,
+        val endHz: Long,
+        val source: String,
+        val from: Source = Source.GUIDE,
+    )
 
     enum class Demod { NFM, WFM, WIDE_AM }
 
@@ -189,7 +214,44 @@ object TscmFrequencyPlan {
         InnocentSource(mhz(1227.0), mhz(1228.2), "GPS L2"),
         InnocentSource(mhz(1574.4), mhz(1576.4), "GPS L1"),
         InnocentSource(mhz(2400.0), mhz(2500.0), "Wi-Fi, Bluetooth, microwave ovens"),
+        // Red One Collective additions: common indoor emitters the guide does not list. US allocations.
+        InnocentSource(mhz(0.110), mhz(0.205), "Qi wireless phone chargers", Source.RED_ONE),
+        InnocentSource(mhz(0.124), mhz(0.135), "RFID badge and door readers (125/134 kHz)", Source.RED_ONE),
+        InnocentSource(mhz(13.553), mhz(13.567), "NFC/RFID readers (13.56 MHz)", Source.RED_ONE),
+        InnocentSource(mhz(216.0), mhz(217.0), "Assistive-listening systems", Source.RED_ONE),
+        InnocentSource(mhz(319.4), mhz(319.6), "Interlogix/GE alarm sensors", Source.RED_ONE),
+        InnocentSource(mhz(344.9), mhz(345.1), "Honeywell 5800 alarm sensors", Source.RED_ONE),
+        InnocentSource(mhz(470.0), mhz(608.0), "Wireless microphones and digital TV", Source.RED_ONE),
+        InnocentSource(mhz(941.0), mhz(960.0), "Licensed pro wireless microphones", Source.RED_ONE),
+        InnocentSource(mhz(1435.0), mhz(1525.0), "Licensed pro wireless microphones, aeronautical telemetry", Source.RED_ONE),
+        InnocentSource(mhz(1175.4), mhz(1177.5), "GPS/Galileo L5", Source.RED_ONE),
     )
+
+    /**
+     * Red One Collective additions: modern bug bands the guide predates (cellular uplinks, DECT,
+     * 1.2 and 5.8 GHz video) and GPS jammer watch. Kept apart from [bands] so the guide stays as written.
+     * US allocations from general knowledge; verify against the FCC tables.
+     */
+    val additions: List<Band> = listOf(
+        Band("600 MHz cellular uplink (B71)", mhz(663.0), mhz(698.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("700 MHz cellular uplink (B12/B17)", mhz(699.0), mhz(716.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("700 MHz cellular uplink (B13)", mhz(777.0), mhz(787.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("700 MHz FirstNet uplink (B14)", mhz(788.0), mhz(798.0), Threat.HIGH, "Public-safety LTE and cellular devices transmit here", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("850 MHz cellular uplink (B5)", mhz(824.0), mhz(849.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here, including older GSM bugs", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("1.2 GHz analog video", mhz(1080.0), mhz(1360.0), Threat.HIGH, "Analog FPV and covert video transmitters", Source.RED_ONE, Kind.VIDEO),
+        Band("AWS cellular uplink (B4/B66)", mhz(1710.0), mhz(1780.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("PCS cellular uplink (B2/B25)", mhz(1850.0), mhz(1915.0), Threat.HIGH, "Phones and cellular bugs/trackers transmit here, including older GSM bugs", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("DECT 6.0", mhz(1920.0), mhz(1930.0), Threat.HIGH, "DECT cordless phones, baby monitors and DECT bugs", Source.RED_ONE, Kind.DECT),
+        Band("2.5 GHz cellular (B41, shared up/down)", mhz(2496.0), mhz(2690.0), Threat.MODERATE, "5G/LTE; phones and towers share these frequencies", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("C-band / CBRS 5G (shared up/down)", mhz(3450.0), mhz(3980.0), Threat.MODERATE, "5G; phones and towers share these frequencies", Source.RED_ONE, Kind.CELL_UPLINK),
+        Band("5.8 GHz analog video", mhz(5645.0), mhz(5945.0), Threat.EXTREME, "Analog FPV and covert cameras, as common as 2.4 GHz video", Source.RED_ONE, Kind.VIDEO),
+        Band("GPS L5 jammer watch", mhz(1164.0), mhz(1189.0), Threat.MODERATE, "Wide energy here can mean a GPS jammer", Source.RED_ONE, Kind.GNSS),
+        Band("GPS L2 jammer watch", mhz(1215.0), mhz(1240.0), Threat.MODERATE, "Wide energy here can mean a GPS jammer", Source.RED_ONE, Kind.GNSS),
+        Band("GPS L1 jammer watch", mhz(1559.0), mhz(1610.0), Threat.MODERATE, "Wide energy here can mean a GPS jammer", Source.RED_ONE, Kind.GNSS),
+    )
+
+    /** Red One additions covering [hz]. Several can overlap one guide band. */
+    fun additionsAt(hz: Long): List<Band> = additions.filter { hz in it }
 
     /** The guide's method: the same list three times, then confirm on a spectrum analyzer and sweep everything. */
     val passes: List<Pass> = listOf(

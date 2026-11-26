@@ -71,7 +71,7 @@ class PathCamerasTest {
     fun noPathAndNoListsSaySo() {
         val empty = PathCameras.tally(emptyList(), plates = true, others = true) { _, _, _ -> emptyList() }
         assertTrue(empty.cameras.isEmpty())
-        assertTrue(PathCameras.text(empty).contains("This sit has no path"))
+        assertTrue(PathCameras.text(empty).contains("This sweep has no path"))
         val missing = PathCameras.text(
             PathCameras.tally(listOf(GpsSample(1L, lat, lon)), plates = false, others = false) { _, _, _ ->
                 emptyList()

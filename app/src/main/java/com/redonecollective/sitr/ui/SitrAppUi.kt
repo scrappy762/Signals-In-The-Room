@@ -729,11 +729,11 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                         }
                     },
                     actions = {
-                        if (state.settings.receiver == ReceiverSource.SDR_24M_1_7G) {
+                        if (state.settings.receiver != ReceiverSource.PHONE) {
                             IconButton(onClick = { nav.navigate("sdr") { launchSingleTop = true } }) {
                                 Icon(
                                     Icons.Outlined.GraphicEq,
-                                    "Spectrum sweep, external SDR 24 MHz to 1.7 GHz",
+                                    "Spectrum sweep, external SDR",
                                     tint = if (route == "sdr") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                                 )
                             }
@@ -951,7 +951,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                 )
             }
             composable("filters") { FiltersScreen(state, vm) }
-            composable("sdr") { SpectrumScreen(vm.sdr) }
+            composable("sdr") { SpectrumScreen(vm.sdr, state.settings.receiver) }
             composable("reports") {
                 ReportsScreen(
                     state = state,

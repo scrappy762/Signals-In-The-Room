@@ -51,19 +51,19 @@ class SitDiffTest {
             ),
         )
         val text = SitDiff.report(thisSit, second, demoMode = false)
-        assertTrue(text.contains("ONLY IN THIS SIT (1)"))
+        assertTrue(text.contains("ONLY IN THIS SWEEP (1)"))
         assertTrue(text.contains("AA:AA:AA:AA:AA:01"))
         assertTrue(text.contains("cam"))
         assertTrue(text.contains("Extra attention"))
-        assertTrue(text.contains("ONLY IN SECOND SIT (1)"))
+        assertTrue(text.contains("ONLY IN SECOND SWEEP (1)"))
         assertTrue(text.contains("Unmatched  1"))
         assertFalse(text.contains("AA:AA:AA:AA:AA:04"))
         val full = SitDiff.report(thisSit, second, demoMode = false, showAllRadios = true)
         assertTrue(full.contains("AA:AA:AA:AA:AA:04"))
         assertTrue(text.contains("IN BOTH (2)"))
         assertTrue(text.contains("van"))
-        assertTrue(text.contains("This sit: today"))
-        assertTrue(text.contains("Second sit: last week"))
+        assertTrue(text.contains("This sweep: today"))
+        assertTrue(text.contains("Second sweep: last week"))
         assertFalse(text.contains("Last 15 minutes is the Live RAM set"))
         assertFalse(text.contains("marked mine"))
     }
@@ -82,7 +82,7 @@ class SitDiffTest {
         assertTrue(text.contains("OBSERVER NOTES"))
         assertTrue(text.contains("van"))
         assertTrue(text.contains("fleet van, lot B"))
-        assertTrue(text.contains("this sit"))
+        assertTrue(text.contains("this sweep"))
         assertFalse(text.contains("Observer: fleet van, lot B"))
     }
 
@@ -115,7 +115,7 @@ class SitDiffTest {
         assertTrue(section.body.contains("van"))
         assertTrue(section.body.contains("both"))
         assertTrue(section.body.contains("AA:AA:AA:AA:AA:03"))
-        assertTrue(section.body.contains("second sit"))
+        assertTrue(section.body.contains("second sweep"))
         val text = doc.toPlainText()
         assertTrue(text.contains("van  Marked mine"))
         assertTrue(text.contains("new  Marked mine"))
@@ -139,8 +139,8 @@ class SitDiffTest {
         val text = SitDiff.report(thisSit, second, demoMode = false)
         assertTrue(text.contains("Last 15 minutes is the Live RAM set"))
         assertTrue(text.contains("${Sit.RADIO_CAP}"))
-        assertTrue(text.contains("ONLY IN THIS SIT (1)"))
-        assertTrue(text.contains("ONLY IN SECOND SIT (0)"))
+        assertTrue(text.contains("ONLY IN THIS SWEEP (1)"))
+        assertTrue(text.contains("ONLY IN SECOND SWEEP (0)"))
         assertTrue(text.contains("(none)"))
     }
 
@@ -250,7 +250,7 @@ class SitDiffTest {
         assertFalse(section.alert)
         assertFalse(doc.trackingAlert)
         val titles = doc.sections.map { it.title }
-        assertTrue(titles.indexOf("Flood") < titles.indexOf("Only in this sit (0)"))
+        assertTrue(titles.indexOf("Flood") < titles.indexOf("Only in this sweep (0)"))
         assertFalse(doc.takeaway.contains("marked mine"))
         val text = SitDiff.report(morning, stall, demoMode = false)
         assertTrue(text.contains("FLOOD"))
@@ -306,7 +306,7 @@ class SitDiffTest {
         val doc = SitDiff.document(morning, stall, showAllRadios = true)
         assertEquals("1", doc.meta.first { it.first == "This radios" }.second)
         assertEquals("1", doc.meta.first { it.first == "Second radios" }.second)
-        assertTrue(doc.sections.any { it.title == "Only in this sit (0)" })
+        assertTrue(doc.sections.any { it.title == "Only in this sweep (0)" })
         assertTrue(doc.sections.any { it.title == "In both (1)" })
         val text = doc.toPlainText()
         assertTrue(text.contains("2 addresses from this burst are left out of the counts and lists below."))
@@ -314,7 +314,7 @@ class SitDiffTest {
         assertFalse(text.contains("02:00:00:00:00:0A"))
         assertFalse(text.contains("02:00:00:00:00:0B"))
         val prompt = SitDiffPrompt.build(morning, stall, demoMode = false)
-        assertTrue(prompt.contains("Only in this sit: 0"))
+        assertTrue(prompt.contains("Only in this sweep: 0"))
         assertTrue(prompt.contains("In both: 1"))
     }
 
@@ -391,12 +391,12 @@ class SitDiffTest {
         val doc = DebriefDoc(
             generatedUtc = "t",
             windowLine = "today vs week",
-            meta = listOf("This sit" to "today"),
+            meta = listOf("This sweep" to "today"),
             disclaimer = "Hear only.",
             trackingAlert = false,
-            takeaway = "20 only in this sit.",
+            takeaway = "20 only in this sweep.",
             sections = listOf(
-                DebriefSection("1", "Only in this sit", body = "", after = line.repeat(8_000)),
+                DebriefSection("1", "Only in this sweep", body = "", after = line.repeat(8_000)),
             ),
             heading = "TSCM SWEEP COMPARE",
         )

@@ -143,8 +143,8 @@ object SitExport {
             .replace(Regex("[^a-z0-9]+"), "-")
             .trim('-')
             .take(24)
-            .ifBlank { "sit" }
-        val prefix = if (kind == LogExportKind.WIGLE) "TSCM-Sweep-sit-wigle" else "TSCM-Sweep-sit"
+            .ifBlank { "sweep" }
+        val prefix = if (kind == LogExportKind.WIGLE) "TSCM-Sweep-data-wigle" else "TSCM-Sweep-data"
         val ext = when (kind) {
             LogExportKind.LOG_CSV, LogExportKind.WIGLE -> "csv"
             LogExportKind.LOG_JSONL -> "jsonl"
@@ -180,10 +180,10 @@ object SitExport {
             LogExportRadios.BLE -> "BLE radios"
         }
         return when (kind) {
-            LogExportKind.LOG_CSV, LogExportKind.LOG_JSONL -> "No $which in this sit."
+            LogExportKind.LOG_CSV, LogExportKind.LOG_JSONL -> "No $which in this sweep."
             LogExportKind.ATAK ->
-                "Nothing to map in this sit. Tag detections with GPS, or keep a radio that advertised a position."
-            else -> "No GPS-tagged $which in this sit. Settings → Tag detections with GPS."
+                "Nothing to map in this sweep. Tag detections with GPS, or keep a radio that advertised a position."
+            else -> "No GPS-tagged $which in this sweep. Settings → Tag detections with GPS."
         }
     }
 

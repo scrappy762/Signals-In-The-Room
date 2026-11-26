@@ -274,7 +274,7 @@ fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit)
                 }
             }
         }
-        if (selected == ReceiverSource.SDR_24M_1_7G) {
+        if (selected != ReceiverSource.PHONE) {
             Text(
                 "Plug the receiver in with a USB-C OTG adapter, then open Spectrum from the header.",
                 style = MaterialTheme.typography.bodySmall,

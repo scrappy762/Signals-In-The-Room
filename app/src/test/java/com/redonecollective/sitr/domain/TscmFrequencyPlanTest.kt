@@ -63,4 +63,14 @@ class TscmFrequencyPlanTest {
         )
         assertEquals(8, plan.receiverSplit.size)
     }
+
+    @Test
+    fun redOneAdditionsAreSeparateFromTheGuide() {
+        assertEquals(31, plan.bands.size)
+        assertTrue(plan.bands.all { it.source == TscmFrequencyPlan.Source.GUIDE })
+        assertTrue(plan.additions.all { it.source == TscmFrequencyPlan.Source.RED_ONE })
+        assertTrue(plan.additionsAt(1_925_000_000).any { it.kind == TscmFrequencyPlan.Kind.DECT })
+        assertTrue(plan.additionsAt(1_880_000_000).any { it.kind == TscmFrequencyPlan.Kind.CELL_UPLINK })
+        assertTrue(plan.innocentAt(345_000_000).any { "Honeywell" in it.source })
+    }
 }

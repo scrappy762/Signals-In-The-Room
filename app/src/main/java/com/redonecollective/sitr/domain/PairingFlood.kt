@@ -143,9 +143,9 @@ class PairingFlood {
 
         fun body(): String {
             val choice = if (duringSit) {
-                "Continue leaves them on Live for the rest of this sit. Hide these takes this burst, and later bursts in this sit, off Live. The sit and the log still keep them."
+                "Continue leaves them on Live for the rest of this sweep. Hide these takes this burst, and later bursts in this sweep, off Live. The sweep and the log still keep them."
             } else {
-                "Continue leaves them on Live for about the next 15 minutes. Hide these takes this burst, and later bursts in that time, off Live. The sit and the log still keep them."
+                "Continue leaves them on Live for about the next 15 minutes. Hide these takes this burst, and later bursts in that time, off Live. The sweep and the log still keep them."
             }
             if (wifi) {
                 val loud = if (medianRssi != null) {
