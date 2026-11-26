@@ -611,6 +611,18 @@ fun ReportsScreen(
                     modifier = Modifier.weight(1f),
                 ) { Text(LanguageText.text("reports.debrief.pdf")) }
             }
+            SitrActionButton(
+                onClick = vm::startEmailReport,
+                enabled = !exporting,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Email report + raw data") }
+            Text(
+                "Attaches the PDF report, the raw data (CSV and JSON lines) and the external SDR signal " +
+                    "list if there is one. With no connection, your email app keeps it in the outbox " +
+                    "and sends it once the phone is online.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Text(
                 sitReportCaption(state),
                 style = MaterialTheme.typography.bodySmall,

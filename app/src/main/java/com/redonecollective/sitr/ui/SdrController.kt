@@ -202,6 +202,18 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         _ui.update { it.copy(detections = emptyList(), sweeps = 0) }
     }
 
+    /** Report section text, or null when no SDR sweep has results. */
+    fun reportSummary(): String? = SdrSweep.reportSummary(
+        SdrSweep.compare(raw, baseline),
+        baseline != null,
+        _ui.value.preset.label,
+        _ui.value.sweeps.coerceAtLeast(if (raw.isEmpty()) 0 else 1),
+    )
+
+    /** Signal list for email, or null when there is nothing yet. */
+    fun csvText(): String? =
+        if (raw.isEmpty()) null else SdrSweep.csv(SdrSweep.compare(raw, baseline), baseline != null)
+
     fun suggestedCsvName(): String {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
         return "TSCM-Sweep-sdr-$stamp.csv"

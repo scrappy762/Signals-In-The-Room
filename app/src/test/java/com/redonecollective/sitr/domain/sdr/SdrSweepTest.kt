@@ -100,4 +100,21 @@ class SdrSweepTest {
         assertTrue(csv[0].startsWith("frequency_mhz,"))
         assertTrue(csv[1].startsWith("433.9200,"))
     }
+
+    @Test
+    fun reportSummaryRanksAgainstTheFrequencyList() {
+        val list = listOf(
+            SdrSweep.Detection(171_845_000L, -50f, -82f, 0, 0, 4, 5_000, SdrSweep.Versus.NEW),
+            SdrSweep.Detection(98_100_000L, -30f, -80f, 0, 0, 9, 150_000, SdrSweep.Versus.SAME),
+            SdrSweep.Detection(SdrSweep.CRYSTAL_HZ * 10, -60f, -80f, 0, 0, 9, 3_000, SdrSweep.Versus.SAME),
+        )
+        val text = SdrSweep.reportSummary(list, baselineSet = true, presetLabel = "Full range", sweeps = 3)!!
+        assertTrue(text.contains("2 signals above the noise floor"))
+        assertTrue(text.contains("1 receiver spur filtered"))
+        assertTrue(text.contains("171.8450 MHz"))
+        assertTrue(text.contains("NEW"))
+        assertTrue(text.contains("FM broadcast"))
+        assertFalse(text.contains("288.0000 MHz"))
+        assertEquals(null, SdrSweep.reportSummary(emptyList(), false, "Full range", 0))
+    }
 }

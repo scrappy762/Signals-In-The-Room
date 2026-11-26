@@ -55,6 +55,8 @@ import com.redonecollective.sitr.domain.DebriefReport
 import com.redonecollective.sitr.domain.DefaultCatalog
 import com.redonecollective.sitr.domain.DISCLAIMER_REV
 import com.redonecollective.sitr.domain.OperatingMode
+import com.redonecollective.sitr.domain.DebriefSection
+import com.redonecollective.sitr.domain.SitrDisclaimer
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.disclaimerOk
 import com.redonecollective.sitr.domain.FilterEngine
@@ -4308,6 +4310,91 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Email: the PDF report plus the raw data (CSV and JSON lines) and, when there is one, the
+     * external SDR signal list. Only email apps are offered. Offline, the email app keeps the
+     * message in its outbox until the phone has a connection.
+     */
+    fun startEmailReport() {
+        if (_export.value.active) return
+        viewModelScope.launch {
+            val writing = LanguageText.text("ui.writing.debrief.pdf")
+            val laying = LanguageText.text("ui.laying.out.debrief.pdf")
+            runCatching {
+                val doc = fieldDebriefDoc(0.20f)
+                publishExport(0.25f, LanguageText.text("ui.loading.map.tiles"))
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US)
+                    .format(java.util.Date())
+                val pdfDir = File(app.cacheDir, "debrief").apply { mkdirs() }
+                val pdf = File(pdfDir, "TSCM-Sweep-report-$stamp.pdf")
+                val tiles = pathTilesForFigure(doc.pathFigure)
+                val extraTiles = doc.extraFigures.map { pathTilesForFigure(it) }
+                publishExport(0.32f, laying)
+                withContext(Dispatchers.Default) {
+                    DebriefPdf.write(doc, pdf, tiles, extraTiles, reportPdf(0.32f, 0.60f, laying, writing))
+                }
+                publishExport(0.70f, "Writing raw data\u2026")
+                val dataDir = File(app.cacheDir, "export").apply { mkdirs() }
+                val win = sitExportWindow()
+                val files = ArrayList<File>()
+                files += pdf
+                for (kind in listOf(LogExportKind.LOG_CSV, LogExportKind.LOG_JSONL)) {
+                    val text = sitExportText(kind)
+                    val f = File(dataDir, SitExport.suggestedName(kind, win.name, stamp))
+                    withContext(Dispatchers.IO) { f.writeText(text) }
+                    files += f
+                }
+                sdr.csvText()?.let { text ->
+                    val f = File(dataDir, "TSCM-Sweep-sdr-$stamp.csv")
+                    withContext(Dispatchers.IO) { f.writeText(text) }
+                    files += f
+                }
+                val uris = ArrayList<Uri>(files.map { FileProvider.getUriForFile(app, "${app.packageName}.files", it) })
+                Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                    type = "*/*"
+                    val clip = ClipData.newRawUri("report", uris.first())
+                    uris.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+                    clipData = clip
+                    putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    putExtra(Intent.EXTRA_SUBJECT, debriefSubject(doc))
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "TSCM sweep report and raw data attached.\n\n" + SitrDisclaimer.REPORT_SUMMARY,
+                    )
+                    selector = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+            }.onSuccess { intent ->
+                _export.value = ExportUi(active = false, progress = 1f, share = intent, shareTitle = "Email report")
+            }.onFailure { err ->
+                _export.value = ExportUi(error = exportError(err, "ui.could.not.write.debrief"))
+            }
+        }
+    }
+
+    /** Wipe the app's cache folder (exports, PDFs, temporary files). Sessions and settings stay. */
+    fun clearCache(done: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                runCatching {
+                    app.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
+                    PathTiles.clearSaved(app)
+                }.isSuccess
+            }
+            done(ok)
+        }
+    }
+
+    /**
+     * Everything back to a fresh install: sessions, logs, cells, places, catalog edits, offline map,
+     * camera lists and settings. Android closes the app when it finishes.
+     */
+    fun resetApp(): Boolean {
+        sdr.disconnect()
+        val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        return am.clearApplicationUserData()
+    }
+
     fun startFieldDebrief() {
         if (_export.value.active) return
         viewModelScope.launch {
@@ -4445,7 +4532,14 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         publishExport(roof, building)
-        return doc
+        return withSdrSection(doc)
+    }
+
+    /** Adds the external SDR summary as the report's last section when a sweep has results. */
+    private fun withSdrSection(doc: DebriefDoc): DebriefDoc {
+        val body = sdr.reportSummary() ?: return doc
+        val next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
+        return doc.copy(sections = doc.sections + DebriefSection(next.toString(), "RF spectrum sweep", body))
     }
 
     fun startAiExport() {
