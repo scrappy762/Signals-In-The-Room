@@ -46,6 +46,12 @@ import com.redonecollective.sitr.ui.component.SitrActionButton
 import com.redonecollective.sitr.ui.component.SitrDropdownField
 import com.redonecollective.sitr.ui.component.SitrOutlinedField
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
+import com.redonecollective.sitr.domain.license.Activation
 import androidx.compose.material3.Scaffold
 import com.redonecollective.sitr.ui.component.SitrSlider
 import androidx.compose.material3.Surface
@@ -125,6 +131,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val settings = state.settings
     val flock by vm.flockLayerUi.collectAsStateWithLifecycle()
+    val activationStatus by vm.activation.collectAsStateWithLifecycle()
     val sensors by vm.sensorLayerUi.collectAsStateWithLifecycle()
     val saveSignatures = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("*/*"),
@@ -217,6 +224,14 @@ fun SettingsScreen(
                     namedRadioCount = state.watchlist.count { it.deviceKey != null },
                     onNamedRadios = onRadioBookmarks,
                     onOpen = { topicName = it.name },
+                    activationSummary = when (activationStatus.state) {
+                        Activation.State.ACTIVE, Activation.State.EXPIRING ->
+                            "Active until ${vm.activationDayText(activationStatus.license!!.expiresDay)}"
+                        Activation.State.GRACE -> "Expired \u00b7 grace period"
+                        Activation.State.EXPIRED -> "Expired"
+                        Activation.State.CLOCK_BACK -> "Check the phone's date"
+                        else -> "Not activated"
+                    },
                 )
             }
             if (topic == SettingsTopic.APPEARANCE) {
@@ -253,7 +268,7 @@ fun SettingsScreen(
 
             if (topic == SettingsTopic.SCANNING) {
             SectionCard(LanguageText.text("settings.topic.scanning"), showTitle = false) {
-            ReceiverPicker(settings.receiver, vm::setReceiver)
+            ReceiverPicker(settings.receiver, vm::setReceiver, locked = !activationStatus.unlocked)
             val label = when (settings.intensity) {
                 ScanIntensity.SAVER -> LanguageText.text("ui.battery.saver")
                 ScanIntensity.BALANCED -> LanguageText.text("ui.balanced.label")
@@ -1106,6 +1121,9 @@ fun SettingsScreen(
             if (topic == SettingsTopic.DELETE) {
                 DeleteDataPage(vm)
             }
+            if (topic == SettingsTopic.ACTIVATION) {
+                ActivationPage(vm)
+            }
             if (topic == SettingsTopic.BACKUP) {
             SectionCard(LanguageText.text("settings.topic.backup"), showTitle = false) {
             Text(
@@ -1540,6 +1558,7 @@ private enum class SettingsTopic(val titleKey: String) {
     SIGNATURES("settings.topic.signatures"),
     LANGUAGE("settings.topic.language"),
     BACKUP("settings.topic.backup"),
+    ACTIVATION("settings.topic.activation"),
     DELETE("settings.topic.delete"),
     ;
 
@@ -1556,6 +1575,7 @@ private fun SettingsTopicList(
     namedRadioCount: Int,
     onNamedRadios: () -> Unit,
     onOpen: (SettingsTopic) -> Unit,
+    activationSummary: String = "",
 ) {
     val scanLabel = when (settings.intensity) {
         ScanIntensity.SAVER -> LanguageText.text("ui.battery.saver")
@@ -1603,6 +1623,7 @@ private fun SettingsTopicList(
         SettingsTopic.LOGGING to if (settings.loggingEnabled) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label"),
         SettingsTopic.SIGNATURES to "Catalog $catalogVersion",
         SettingsTopic.BACKUP to LanguageText.text("ui.export.import"),
+        SettingsTopic.ACTIVATION to activationSummary,
         SettingsTopic.DELETE to "Clear cache \u00b7 reset the app",
     )
     rows.forEach { (item, value) ->
@@ -2061,6 +2082,84 @@ private fun openAppBatteryPage(context: Context, highlightBackground: Boolean) {
 private fun openUrl(context: android.content.Context, url: String) {
     runCatching {
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+}
+
+/** Settings → Activation: yearly subscription for the external receivers. */
+@Composable
+private fun ActivationPage(vm: SitrViewModel) {
+    LaunchedEffect(Unit) { vm.refreshActivation() }
+    val status by vm.activation.collectAsStateWithLifecycle()
+    val busy by vm.activationBusy.collectAsStateWithLifecycle()
+    val message by vm.activationMessage.collectAsStateWithLifecycle()
+    var typed by rememberSaveable { mutableStateOf("") }
+    val clipboard = LocalClipboardManager.current
+    val scan = rememberLauncherForActivityResult(ScanContract()) { result ->
+        result.contents?.let(vm::enterActivationCode)
+    }
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    SectionCard("Status", showTitle = true) {
+        Text(
+            Activation.describe(status, vm::activationDayText),
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (status.unlocked) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.secondary,
+        )
+        Text(
+            "A subscription unlocks the external receivers (the SDRs and the SITR RX-1). Phone scanning, " +
+                "Network Check, reports and your data stay free. Each code covers this one phone for a year.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+        )
+    }
+    SectionCard("This phone's device code", showTitle = true) {
+        Text(vm.deviceCode, style = MaterialTheme.typography.headlineSmall, fontFamily = FontFamily.Monospace)
+        Text(
+            "Add this code to your account at redonecollective.com once. It stays the same unless the phone is reset.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+        )
+        SitrActionButton(
+            onClick = { clipboard.setText(AnnotatedString(vm.deviceCode)) },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Copy device code") }
+    }
+    SectionCard("Check in", showTitle = true) {
+        Text(
+            "Once a year, get this year's code. Online: connect to the internet for a moment and tap Check in. " +
+                "Offline: sign in on your account page from any computer and scan the QR code shown there.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+        )
+        SitrActionButton(
+            onClick = vm::checkInOnline,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (busy) "Checking in\u2026" else "Check in online") }
+        SitrActionButton(
+            onClick = {
+                scan.launch(
+                    ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Scan the activation QR code from your account page")
+                        .setBeepEnabled(false)
+                        .setOrientationLocked(false),
+                )
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Scan QR code") }
+        OutlinedTextField(
+            value = typed,
+            onValueChange = { typed = it },
+            label = { Text("Or paste the code (starts with SITR1)") },
+            modifier = Modifier.fillMaxWidth(),
+            minLines = 2,
+        )
+        SitrActionButton(
+            onClick = { vm.enterActivationCode(typed) },
+            enabled = typed.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Activate") }
+        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
     }
 }
 

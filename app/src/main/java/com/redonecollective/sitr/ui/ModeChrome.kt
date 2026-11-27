@@ -78,6 +78,7 @@ fun ModePicker(
     receiver: ReceiverSource,
     onReceiver: (ReceiverSource) -> Unit,
     onChoose: (OperatingMode) -> Unit,
+    receiversLocked: Boolean = false,
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -101,7 +102,7 @@ fun ModePicker(
                 .height(4.dp)
                 .background(BrandBlue),
         )
-        ReceiverPicker(receiver, onReceiver)
+        ReceiverPicker(receiver, onReceiver, locked = receiversLocked)
         Text("Choose a mode", style = MaterialTheme.typography.titleMedium, color = muted)
         for (card in modeCards) {
             ModeCardView(card, onClick = { onChoose(card.mode) })
@@ -231,7 +232,7 @@ private fun isBaseline(sit: SitSummary): Boolean = sit.name.startsWith(SitrViewM
 /** Receiver dropdown. Same setting on the mode screen and in Settings → Scanning. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit) {
+fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit, locked: Boolean = false) {
     var open by remember { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         ExposedDropdownMenuBox(
@@ -279,6 +280,13 @@ fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit)
                 "Join the site's Wi-Fi network, then open Network Check from the header.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
+            )
+        }
+        if (selected.isSdr && locked) {
+            Text(
+                "External receivers need an active subscription: Settings \u2192 Activation.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
             )
         }
         if (selected.isSdr) {

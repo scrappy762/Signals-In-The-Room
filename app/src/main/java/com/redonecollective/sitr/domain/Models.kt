@@ -1698,6 +1698,10 @@ data class AppSettings(
     val cellWarnAnyTwoG: Boolean = true,
     /** The operator has read the Network Check notice (it sends packets on the joined network). */
     val networkCheckAck: Boolean = false,
+    /** Yearly activation code for the external receivers (see domain/license/Activation). */
+    val activationCode: String = "",
+    /** Latest epoch day the app has seen, phone clock or GPS, so a clock set back can't stretch a code. */
+    val activationSeenDay: Int = 0,
     /**
      * Days after a place is opened. 0 is none: the first visit is the only quiet one.
      * Missing JSON is 3, the same start trusted networks use.
