@@ -113,6 +113,8 @@ object SettingsExchange {
                     disclaimerAccepted = local.settings.disclaimerAccepted,
                     disclaimerRev = local.settings.disclaimerRev,
                     networkCheckAck = local.settings.networkCheckAck,
+                    activationCode = local.settings.activationCode,
+                    activationSeenDay = local.settings.activationSeenDay,
                     liveTourDone = local.settings.liveTourDone,
                     liveTourRev = local.settings.liveTourRev,
                     darkTheme = true,

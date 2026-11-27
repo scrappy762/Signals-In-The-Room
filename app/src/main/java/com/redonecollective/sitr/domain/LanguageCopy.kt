@@ -197,6 +197,7 @@ private fun buildLines(): List<EnglishLine> = listOf(
     en("settings.topic.logging", "Logging", LanguageSlot.CONTROL),
     en("settings.topic.signatures", "Signatures", LanguageSlot.CONTROL),
     en("settings.topic.backup", "Settings backup", LanguageSlot.CONTROL),
+    en("settings.topic.activation", "Activation", LanguageSlot.CONTROL),
     en("settings.topic.delete", "Delete data", LanguageSlot.CONTROL),
     en("settings.topic.language", "Language", LanguageSlot.CONTROL),
     en("settings.topic.maps", "Maps", LanguageSlot.CONTROL),

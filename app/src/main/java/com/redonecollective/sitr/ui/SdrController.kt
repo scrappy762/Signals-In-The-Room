@@ -58,6 +58,7 @@ data class SdrUi(
  */
 class SdrController(private val scope: CoroutineScope, private val context: Context) {
     companion object {
+        const val LOCKED_MESSAGE = "External receivers need an active subscription. Open Settings \u2192 Activation."
         const val COLUMNS = 720
         private const val FRAMES = 8
         /** Samples captured before the tuner settles, plus anything still buffered, are dropped. */
@@ -147,7 +148,17 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
      * 1 MHz – 6 GHz receiver: find it on USB, ask Android for access if needed, then open it.
      * No separate driver app.
      */
+    /** Whether the subscription allows the external receivers. Set by the view model. */
+    var allowed: () -> Boolean = { true }
+
+    private fun locked(): Boolean {
+        if (allowed()) return false
+        _ui.update { it.copy(connecting = false, message = LOCKED_MESSAGE) }
+        return true
+    }
+
     fun connectHackRf() {
+        if (locked()) return
         val usb = context.getSystemService(Context.USB_SERVICE) as? UsbManager
         val device = usb?.let { HackRfUsb.find(it) }
         if (usb == null || device == null) {
@@ -250,6 +261,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
 
     /** Called after the driver app reports it is serving. */
     fun connect() {
+        if (locked()) return
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 runCatching {
@@ -292,6 +304,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
 
     fun start() {
         if (job?.isActive == true || !_ui.value.connected) return
+        if (locked()) return
         val radio = source ?: return
         val c = cfg
         val spans = _ui.value.preset.spans(range)

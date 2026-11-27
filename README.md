@@ -132,6 +132,21 @@ off, and the app contains no transmit code.
 Each external receiver keeps its own results during a Sweep. You can scan with one, disconnect, scan
 with the other, and both appear in the same report.
 
+### Subscription for external receivers
+
+The app is free. The external receivers (both SDR ranges and the SITR RX-1) need a yearly
+subscription, activated per phone in **Settings → Activation**:
+
+- The page shows this phone's **device code**. Register it once on your account at redonecollective.com.
+- **Check in online** (connect to the internet for a moment), or **scan the QR code** from your account
+  page if the phone must stay offline. Pasting the `SITR1-…` code also works.
+- Codes are checked offline against a public key in the app, last one year, and remind you 30 days
+  before expiry, with a 30-day grace period after.
+- Phone scanning, Network Check, reports and saved data never need a subscription.
+
+Server-side details, the code format and the key tool (`scripts/sitr_license.py`) are in
+[`docs/activation.md`](docs/activation.md).
+
 ### Network Check
 
 Join the site's Wi-Fi (a hotel room's guest network, an office network with the client's permission),
@@ -282,7 +297,8 @@ network fault.
 
 ## Offline by design
 
-The app has no code that contacts the internet. It works with no SIM, no Wi-Fi and no mobile data.
+The app works with no SIM, no Wi-Fi and no mobile data. The only time it contacts the internet is when an
+operator taps **Check in online** for the yearly subscription, and that can be done offline by QR instead.
 
 | Normally online | In SITR |
 |---|---|
@@ -291,13 +307,16 @@ The app has no code that contacts the internet. It works with no SIM, no Wi-Fi a
 | Street maps | **Settings → Maps → Import map file** (raster `.mbtiles`) |
 | Known-camera lists | **Settings → Known cameras → Choose file** (GeoJSON, plain or `.gz`) |
 | Street names in reports | Not used; reports show coordinates |
+| Subscription check-in | **Settings → Activation → Scan QR code** from your account page |
 
 **About the INTERNET permission.** Android requires it for *any* network connection, even one that
-never leaves the phone. SITR keeps it only for two local links:
+never leaves the phone. SITR uses it only for:
 
 1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
 2. the optional TAK feed, if an operator turns it on and enters an address on a local network
 3. the optional Network Check, which talks only to devices on the Wi-Fi network the phone has joined
+4. **Check in online** in Settings → Activation, which sends only the device code and app version to
+   redonecollective.com when the operator taps it
 
 The "install other apps" permission has been removed.
 
@@ -541,6 +560,7 @@ Third-party material (details in [`NOTICE`](NOTICE)):
 | Fast Pair model names (`FastPairModels.kt`) | Compiled by the Fieldwatch author; **not** covered by the MIT grant |
 | Carrier names (`CellPlmnData.kt`) | Android Open Source Project, Apache License 2.0 |
 | Inter typeface | SIL Open Font License 1.1 |
+| ZXing / zxing-android-embedded (QR scanning) | Apache License 2.0 |
 
 The HackRF driver is original code written from HackRF's documented USB interface; no GPL library is
 included.

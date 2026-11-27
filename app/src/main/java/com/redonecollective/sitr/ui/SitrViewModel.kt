@@ -13,6 +13,8 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.redonecollective.sitr.BuildConfig
+import com.redonecollective.sitr.domain.license.Activation
+import com.redonecollective.sitr.domain.license.ActivationKeys
 import com.redonecollective.sitr.SitrApp
 import com.redonecollective.sitr.domain.AppUpdate
 import com.redonecollective.sitr.domain.AppUpdateDecision
@@ -1099,6 +1101,116 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     /** External 24 MHz – 1.7 GHz receiver sweep. */
     val sdr = SdrController(viewModelScope, app)
     val net = NetworkCheckController(viewModelScope, app)
+
+    // ---------- yearly activation for the external receivers ----------
+
+    private val deviceHash: ByteArray by lazy {
+        val id = runCatching {
+            android.provider.Settings.Secure.getString(app.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull()
+        Activation.deviceHash(id ?: "unknown-device")
+    }
+
+    /** What the customer registers on the website, e.g. "K7Q2-9XMA-B4D1R". */
+    val deviceCode: String get() = Activation.deviceCode(deviceHash)
+
+    private val _activation = MutableStateFlow(Activation.Status(Activation.State.NONE))
+    val activation: StateFlow<Activation.Status> = _activation.asStateFlow()
+
+    private val _activationBusy = MutableStateFlow(false)
+    val activationBusy: StateFlow<Boolean> = _activationBusy.asStateFlow()
+
+    private val _activationMessage = MutableStateFlow<String?>(null)
+    val activationMessage: StateFlow<String?> = _activationMessage.asStateFlow()
+
+    init {
+        sdr.allowed = { _activation.value.unlocked }
+        refreshActivation()
+    }
+
+    private fun gpsDay(): Int? = runCatching {
+        val lm = app.getSystemService(android.location.LocationManager::class.java)
+        lm?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)?.time
+            ?.let { (it / 86_400_000L).toInt() }
+    }.getOrNull()
+
+    private fun today(): Int = java.time.LocalDate.now().toEpochDay().toInt()
+
+    /** Re-checks the stored code against today's date, GPS time and the latest day already seen. */
+    fun refreshActivation(code: String = app.config.settings.activationCode) {
+        val s = app.config.settings
+        val today = today()
+        val seen = maxOf(s.activationSeenDay, gpsDay() ?: 0)
+        val status = Activation.status(code, ActivationKeys.trusted, deviceHash, today, seen, allowAnyDevice = BuildConfig.DEBUG)
+        _activation.value = status
+        val nextSeen = if (status.state == Activation.State.CLOCK_BACK) seen else maxOf(seen, today)
+        if (nextSeen > s.activationSeenDay) updateSettings { it.copy(activationSeenDay = nextSeen) }
+    }
+
+    fun activationDayText(day: Int): String =
+        java.time.LocalDate.ofEpochDay(day.toLong()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
+
+    /** Saves a typed, pasted or scanned code if it is genuine and for this phone. */
+    fun enterActivationCode(code: String) {
+        val clean = code.trim()
+        val status = Activation.status(clean, ActivationKeys.trusted, deviceHash, today(), maxOf(app.config.settings.activationSeenDay, gpsDay() ?: 0), allowAnyDevice = BuildConfig.DEBUG)
+        when (status.state) {
+            Activation.State.NONE, Activation.State.INVALID, Activation.State.OTHER_DEVICE -> {
+                _activationMessage.value = Activation.describe(status, ::activationDayText)
+            }
+            else -> {
+                updateSettings { it.copy(activationCode = clean) }
+                _activation.value = status
+                _activationMessage.value = if (status.unlocked) "Activated. " + Activation.describe(status, ::activationDayText) else Activation.describe(status, ::activationDayText)
+            }
+        }
+    }
+
+    /** Online check-in: asks the website for this year's code. Needs a brief internet connection. */
+    fun checkInOnline() {
+        if (_activationBusy.value) return
+        _activationBusy.value = true
+        _activationMessage.value = "Checking in\u2026"
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = java.net.URL(ActivationKeys.CHECK_IN_URL).openConnection() as java.net.HttpURLConnection
+                    try {
+                        conn.requestMethod = "POST"
+                        conn.connectTimeout = 15_000
+                        conn.readTimeout = 15_000
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json")
+                        conn.setRequestProperty("User-Agent", "Signals in the Room/${BuildConfig.VERSION_NAME}")
+                        val body = "{\"device\":\"$deviceCode\",\"app\":\"${BuildConfig.VERSION_NAME}\"}"
+                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                        val code = conn.responseCode
+                        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                            ?.bufferedReader()?.use { it.readText().take(4096) }.orEmpty().trim()
+                        code to text
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+            }
+            _activationBusy.value = false
+            val (http, text) = result.getOrNull() ?: (-1 to "")
+            if (http in 200..299) {
+                enterActivationCode(text)
+            } else {
+                _activationMessage.value = when (http) {
+                    -1 -> "Couldn't reach the server. Connect to the internet for a moment, or use Scan QR from your account page."
+                    402 -> "No active subscription for this phone. Renew at redonecollective.com, then check in again."
+                    404 -> "This phone isn't registered yet. Add device code $deviceCode to your account at redonecollective.com."
+                    else -> "Check-in failed (server answered $http). Try again, or use Scan QR."
+                }
+            }
+        }
+    }
+
+    fun clearActivationMessage() {
+        _activationMessage.value = null
+    }
 
     private val _mode = MutableStateFlow<OperatingMode?>(null)
 
