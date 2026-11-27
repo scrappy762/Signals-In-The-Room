@@ -50,7 +50,7 @@ verifies one. Port that function to your server's language, or call the script.
 
 ## Check-in endpoint
 
-`POST https://redonecollective.com/api/sitr/check-in` (change `CHECK_IN_URL` in `ActivationKeys.kt`
+`POST https://www.redonecollective.com/_functions/sitrCheckIn` (change `CHECK_IN_URL` in `ActivationKeys.kt`
 if it lives elsewhere).
 
 Request body (JSON):
