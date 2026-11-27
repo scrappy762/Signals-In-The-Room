@@ -16,4 +16,10 @@ object ActivationKeys {
     const val CHECK_IN_URL = "https://redonecollective.com/api/sitr/check-in"
 
     val trusted: List<PublicKey> by lazy { listOf(DEV).map(Activation::publicKey) }
+
+    /**
+     * Keys whose any-device master test codes are honoured. Only the DEV key: master codes stop
+     * working everywhere as soon as DEV is removed for the production release.
+     */
+    val masterCapable: List<PublicKey> by lazy { listOf(DEV).map(Activation::publicKey) }
 }

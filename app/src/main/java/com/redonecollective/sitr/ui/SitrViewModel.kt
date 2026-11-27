@@ -1136,12 +1136,15 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun today(): Int = java.time.LocalDate.now().toEpochDay().toInt()
 
+    /** Any-device test codes count only when a development key signed them. */
+    private fun masterAllowed(code: String): Boolean = Activation.verify(code, ActivationKeys.masterCapable) != null
+
     /** Re-checks the stored code against today's date, GPS time and the latest day already seen. */
     fun refreshActivation(code: String = app.config.settings.activationCode) {
         val s = app.config.settings
         val today = today()
         val seen = maxOf(s.activationSeenDay, gpsDay() ?: 0)
-        val status = Activation.status(code, ActivationKeys.trusted, deviceHash, today, seen, allowAnyDevice = BuildConfig.DEBUG)
+        val status = Activation.status(code, ActivationKeys.trusted, deviceHash, today, seen, allowAnyDevice = masterAllowed(code))
         _activation.value = status
         val nextSeen = if (status.state == Activation.State.CLOCK_BACK) seen else maxOf(seen, today)
         if (nextSeen > s.activationSeenDay) updateSettings { it.copy(activationSeenDay = nextSeen) }
@@ -1153,7 +1156,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     /** Saves a typed, pasted or scanned code if it is genuine and for this phone. */
     fun enterActivationCode(code: String) {
         val clean = code.trim()
-        val status = Activation.status(clean, ActivationKeys.trusted, deviceHash, today(), maxOf(app.config.settings.activationSeenDay, gpsDay() ?: 0), allowAnyDevice = BuildConfig.DEBUG)
+        val status = Activation.status(clean, ActivationKeys.trusted, deviceHash, today(), maxOf(app.config.settings.activationSeenDay, gpsDay() ?: 0), allowAnyDevice = masterAllowed(clean))
         when (status.state) {
             Activation.State.NONE, Activation.State.INVALID, Activation.State.OTHER_DEVICE -> {
                 _activationMessage.value = Activation.describe(status, ::activationDayText)
