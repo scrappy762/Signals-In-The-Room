@@ -129,6 +129,25 @@ class ActivationTest {
         assertEquals(Activation.State.OTHER_DEVICE, Activation.status(pythonCode, devKeys, phone, issuedDay, issuedDay, allowAnyDevice = true).state)
     }
 
+    /** The master test code handed out for testing: DEV key, any device, 2026-11-26 to 2027-12-31. */
+    private val masterCode =
+        "SITR1-0400000000000001A4QN5FR000004C2608GG1YNYM8AMRKN81A35Q7A4SPB4PBS8BHHFFHPPAR6S8Q1CW5PWA20N08GG1TVXKMGXPVMS0AQKA6AKT03ED1CPAZBWY8NYMKD37PBD43CD5W13"
+
+    @Test
+    fun issuedMasterCodeUnlocksAnyPhoneThroughEndOf2027() {
+        val allow = Activation.verify(masterCode, ActivationKeys.masterCapable) != null
+        assertTrue(allow)
+        val lic = Activation.verify(masterCode, ActivationKeys.trusted)!!
+        assertEquals(Activation.ANY_DEVICE, lic.deviceHash)
+        assertEquals(java.time.LocalDate.of(2027, 12, 31).toEpochDay().toInt(), lic.expiresDay)
+        for (id in listOf("phone-a", "tablet-b", "unknown-device")) {
+            val s = Activation.status(masterCode, ActivationKeys.trusted, Activation.deviceHash(id), issuedDay, issuedDay, allowAnyDevice = allow)
+            assertEquals(Activation.State.ACTIVE, s.state)
+        }
+        val nearEnd = java.time.LocalDate.of(2027, 12, 20).toEpochDay().toInt()
+        assertEquals(Activation.State.EXPIRING, Activation.status(masterCode, ActivationKeys.trusted, ownHash, nearEnd, nearEnd, allowAnyDevice = allow).state)
+    }
+
     @Test
     fun describeCoversEveryState() {
         for (state in Activation.State.entries) {

@@ -37,7 +37,8 @@ object Activation {
 
     /**
      * Device hash of a master test code: works on any phone, but only where [status] is called
-     * with allowAnyDevice = true (debug builds). Release builds treat it as another phone's code.
+     * with allowAnyDevice = true, which the app does only for codes signed by a development key
+     * (ActivationKeys.masterCapable). Otherwise it is treated as another phone's code.
      */
     val ANY_DEVICE: List<Byte> = List(DEVICE_HASH_LEN) { 0 }
 

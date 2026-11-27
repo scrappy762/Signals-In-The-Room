@@ -62,7 +62,7 @@ def unb32(text: str) -> bytes:
 
 def device_hash(code: str) -> bytes:
     if code.upper() == "ANY":
-        # Master test code: accepted on any phone, but only by debug builds of the app.
+        # Master test code: accepted on any phone, but only when signed with the DEV key.
         return bytes(8)
     clean = "".join(c for c in code if c.isalnum())
     if len(clean) != 13:
@@ -138,7 +138,7 @@ def main():
     k.set_defaults(fn=cmd_keygen)
     i = sub.add_parser("issue", help="issue a code for one device")
     i.add_argument("--key", required=True, help="private key PEM")
-    i.add_argument("--device", required=True, help="device code shown in the app, or ANY for a debug-only master test code")
+    i.add_argument("--device", required=True, help="device code shown in the app, or ANY for a master test code (honoured only with the DEV key)")
     i.add_argument("--days", type=int, default=365)
     i.add_argument("--serial", type=int, required=True, help="unique number per code, for your records")
     i.add_argument("--start", help="YYYY-MM-DD, default today")
