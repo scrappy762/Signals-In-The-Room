@@ -136,6 +136,8 @@ data class DebriefDoc(
     val pdfTitle: String = LanguageText.text("ui.field.debrief.2"),
     val pathFigure: SitPathPlot.Figure? = null,
     val extraFigures: List<SitPathPlot.Figure> = emptyList(),
+    /** Low / Guarded / Elevated / High summary shown first in the report. */
+    val operator: OperatorSummary.Result? = null,
 ) {
     fun toPlainText(): String = buildString { appendPlainText(this) }
 
@@ -196,6 +198,10 @@ data class DebriefDoc(
         line("")
         meta.forEach { (k, v) -> line("${k.padEnd(14)}$v") }
         line("")
+        operator?.let {
+            line(OperatorSummary.plainText(it).trimEnd())
+            line("")
+        }
         sections.forEach { sec ->
             line("${sec.number}. ${sec.title.uppercase()}")
             val body = sec.body.trimEnd()

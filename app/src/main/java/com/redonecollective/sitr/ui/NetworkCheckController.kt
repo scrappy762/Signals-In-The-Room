@@ -101,6 +101,17 @@ class NetworkCheckController(private val scope: CoroutineScope, context: Context
         return listOf(Triple("Network Check", text, model))
     }
 
+    /** What the Network Check contributes to the operator summary, or null when it didn't run. */
+    fun operatorInput(): com.redonecollective.sitr.domain.OperatorSummary.NetInput? {
+        val u = _ui.value
+        val info = u.ranOn ?: return null
+        return com.redonecollective.sitr.domain.OperatorSummary.NetInput(
+            network = info.ssid?.takeIf { it.isNotBlank() } ?: "the joined Wi-Fi",
+            devices = u.results.size,
+            cameraLike = u.results.filter { it.second.camera }.map { (h, _) -> "${h.ip} \u00b7 ${NetworkCheck.nameOf(h)}" },
+        )
+    }
+
     /** Raw results for the email, or null when no check has run. */
     fun csv(): String? {
         val info = _ui.value.ranOn ?: return null

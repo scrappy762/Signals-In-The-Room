@@ -79,6 +79,8 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         var spectrum: FloatArray? = null
         var lowHz: Long = 0L
         var highHz: Long = 0L
+        /** Hardware name reported when it connected, for the operator summary. */
+        var tuner: String = ""
     }
 
     /** Same signal across scans: wider for the 20 MS/s receiver's coarser bins. */
@@ -231,6 +233,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
             result.onSuccess { radio ->
                 hackrf = radio
                 source = radio
+                storeFor(_ui.value.receiver).tuner = radio.name
                 _ui.update { it.copy(connected = true, connecting = false, tuner = radio.name, message = null) }
             }.onFailure { e ->
                 _ui.update { it.copy(connected = false, connecting = false, message = e.message ?: "Could not open the receiver.") }
@@ -271,7 +274,10 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
                     rtl.setGain(s.gainAuto, s.gainTenthDb)
                 }.isSuccess
             }
-            if (ok) source = rtl
+            if (ok) {
+                source = rtl
+                storeFor(_ui.value.receiver).tuner = rtl.tuner
+            }
             _ui.update {
                 if (ok) it.copy(connected = true, connecting = false, tuner = rtl.tuner, message = null)
                 else it.copy(connected = false, connecting = false, message = "Could not connect to the receiver driver.")
@@ -422,6 +428,26 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         ) ?: return@mapNotNull null
         Triple("RF spectrum sweep \u2014 ${rangeFor(r)}", body, rf)
     }
+
+    /** What each receiver used in this Sweep contributes to the operator summary. */
+    fun operatorInputs(): List<com.redonecollective.sitr.domain.OperatorSummary.SdrInput> = sdrReceivers.mapNotNull { r ->
+        val st = storeFor(r)
+        if (st.sweeps <= 0 && st.raw.isEmpty()) return@mapNotNull null
+        val rows = reportSections().firstOrNull { it.first.endsWith(rangeFor(r)) }?.third?.rows.orEmpty()
+        com.redonecollective.sitr.domain.OperatorSummary.SdrInput(
+            rangeLabel = rangeFor(r),
+            tuner = st.tuner,
+            sweeps = st.sweeps.coerceAtLeast(if (st.raw.isEmpty()) 0 else 1),
+            baselineUsed = st.baseline != null,
+            rows = rows,
+        )
+    }
+
+    /** Range labels of the receivers not used in this Sweep. */
+    fun unusedLabels(): List<String> = sdrReceivers.filter { r ->
+        val st = storeFor(r)
+        st.sweeps <= 0 && st.raw.isEmpty()
+    }.map { "External SDR ${rangeFor(it)}" }
 
     /** One signal list per receiver with results, for email: file tag to CSV text. */
     fun csvFiles(): List<Pair<String, String>> = sdrReceivers.mapNotNull { r ->

@@ -59,6 +59,18 @@ class ActivationTest {
         assertTrue(lic.deviceHash.toByteArray().contentEquals(ownHash))
     }
 
+    /** Signed by the Wix backend code (website/wix/backend/sitrLicense.js) with the DEV key, serial 777. */
+    private val websiteCode =
+        "SITR1-05769QV1QBWKBRR1A4QN5700001GJC2408G4FW5ASB4VTVD58WH6P4ZKZ4B3M6P2P3FGRESXMH2D0NWXH6B4640241RR9R504RV3KJCG1CHSSGYJ9DRG709TE7BAS7S9Y218Q18G6GE9P"
+
+    @Test
+    fun codeFromTheWebsiteBackendVerifiesInTheApp() {
+        val lic = Activation.verify(websiteCode, devKeys)!!
+        assertEquals(777L, lic.serial)
+        assertEquals(issuedDay + 365, lic.expiresDay)
+        assertEquals(Activation.State.ACTIVE, Activation.status(websiteCode, devKeys, ownHash, issuedDay, issuedDay).state)
+    }
+
     @Test
     fun typingVariationsStillVerify() {
         val messy = "  " + pythonCode.lowercase().chunked(5).joinToString(" ") + "\n"
@@ -146,6 +158,33 @@ class ActivationTest {
         }
         val nearEnd = java.time.LocalDate.of(2027, 12, 20).toEpochDay().toInt()
         assertEquals(Activation.State.EXPIRING, Activation.status(masterCode, ActivationKeys.trusted, ownHash, nearEnd, nearEnd, allowAnyDevice = allow).state)
+    }
+
+    @Test
+    fun remindersAtEachMilestoneWithKeysThatChange() {
+        fun st(day: Int) = Activation.status(pythonCode, devKeys, ownHash, day, day)
+        val exp = issuedDay + 365
+        val day = { d: Int -> "D$d" }
+        assertNull(Activation.reminderFor(st(issuedDay), day))
+        val k30 = Activation.reminderFor(st(exp - 30), day)!!.key
+        val k20 = Activation.reminderFor(st(exp - 20), day)!!.key
+        val k7 = Activation.reminderFor(st(exp - 7), day)!!.key
+        val k1 = Activation.reminderFor(st(exp - 1), day)!!.key
+        val kGrace = Activation.reminderFor(st(exp + 3), day)!!.key
+        val kLocked = Activation.reminderFor(st(exp + Activation.GRACE_DAYS + 1), day)!!.key
+        assertEquals(k30, k20) // same milestone: shown once
+        assertEquals(5, setOf(k30, k7, k1, kGrace, kLocked).size)
+        assertTrue(k30.endsWith(":$exp"))
+        assertNull(Activation.reminderFor(Activation.Status(Activation.State.NONE), day))
+    }
+
+    @Test
+    fun checkInIntervals() {
+        assertEquals(7, Activation.checkInIntervalDays(Activation.Status(Activation.State.ACTIVE)))
+        assertEquals(1, Activation.checkInIntervalDays(Activation.Status(Activation.State.EXPIRING)))
+        assertEquals(1, Activation.checkInIntervalDays(Activation.Status(Activation.State.EXPIRED)))
+        assertNull(Activation.checkInIntervalDays(Activation.Status(Activation.State.NONE)))
+        assertNull(Activation.checkInIntervalDays(Activation.Status(Activation.State.OTHER_DEVICE)))
     }
 
     @Test

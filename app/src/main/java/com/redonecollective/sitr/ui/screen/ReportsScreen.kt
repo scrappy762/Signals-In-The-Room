@@ -595,6 +595,7 @@ fun ReportsScreen(
             }
 
             if (topic == ReportTopic.DEBRIEF) {
+            OperatorSummaryCard(vm, exporting)
             SectionCard(LanguageText.text("reports.debrief"), showTitle = false) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1414,4 +1415,52 @@ private fun sitReportCaption(state: SitrUi): String {
         else -> LanguageText.text("ui.last.15.minutes.still")
     }
     return "$window."
+}
+
+/** Low / Guarded / Elevated / High for the current Sweep, with its reasons and the receivers used. */
+@androidx.compose.runtime.Composable
+private fun OperatorSummaryCard(vm: SitrViewModel, exporting: Boolean) {
+    val op by vm.operator.collectAsStateWithLifecycle()
+    val scheme = MaterialTheme.colorScheme
+    SectionCard("Operator summary", showTitle = true) {
+        val current = op
+        if (current == null) {
+            Text(
+                "A one-glance level (Low, Guarded, Elevated, High) for this Sweep, with the reasons and the receivers used.",
+                style = MaterialTheme.typography.bodySmall,
+                color = scheme.onSurfaceVariant,
+            )
+        } else {
+            val tint = when (current.level) {
+                com.redonecollective.sitr.domain.OperatorSummary.Level.LOW -> androidx.compose.ui.graphics.Color(0xFF2E7D32)
+                com.redonecollective.sitr.domain.OperatorSummary.Level.GUARDED -> androidx.compose.ui.graphics.Color(0xFF2978D5)
+                com.redonecollective.sitr.domain.OperatorSummary.Level.ELEVATED -> androidx.compose.ui.graphics.Color(0xFFC47A00)
+                com.redonecollective.sitr.domain.OperatorSummary.Level.HIGH -> androidx.compose.ui.graphics.Color(0xFFD7263D)
+            }
+            Text(
+                "${current.level.label.uppercase()}  \u00b7  ${current.score} / 100",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                color = tint,
+            )
+            Text(current.caveat, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            if (current.reasons.isEmpty()) {
+                Text("No findings from these receivers.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                current.reasons.forEach { Text("\u2022 ${it.text}", style = MaterialTheme.typography.bodyMedium) }
+            }
+            Text("Next step: ${current.nextStep}", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text("Receivers and input sources used", style = MaterialTheme.typography.labelLarge)
+            current.sources.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall) }
+            if (current.notUsed.isNotEmpty()) {
+                Text("Not used in this sweep", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                current.notUsed.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            }
+        }
+        SitrActionButton(
+            onClick = vm::refreshOperatorSummary,
+            enabled = !exporting,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(if (op == null) "Show operator summary" else "Update summary") }
+    }
 }

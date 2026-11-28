@@ -140,8 +140,13 @@ subscription, activated per phone in **Settings → Activation**:
 - The page shows this phone's **device code**. Register it once on your account at redonecollective.com.
 - **Check in online** (connect to the internet for a moment), or **scan the QR code** from your account
   page if the phone must stay offline. Pasting the `SITR1-…` code also works.
-- Codes are checked offline against a public key in the app, last one year, and remind you 30 days
-  before expiry, with a 30-day grace period after.
+- Codes are checked offline against a public key in the app and last until the paid-through date (or a
+  renewal date set by Red One Collective), with a 30-day grace period after.
+- **Automatic check-in** (on by default, can be turned off on the same page): when the phone already has
+  internet, the app checks in by itself, weekly while active and daily in the last 30 days, so renewals
+  and date changes arrive without anyone tapping anything.
+- **Renewal reminders** appear as notifications 30, 7 and 1 days before expiry, when the grace period
+  starts, and when the receivers lock.
 - Phone scanning, Network Check, reports and saved data never need a subscription.
 
 Server-side details, the code format and the key tool (`scripts/sitr_license.py`) are in
@@ -225,6 +230,29 @@ include:
 **Compare (PDF)** puts two Sweeps side by side (for example Baseline against Room) for the phone's
 radios.
 
+### Operator summary
+
+Every Sweep report opens with an **operator summary**: a level of **Low**, **Guarded**, **Elevated** or
+**High**, a 0–100 indicator score, the reasons behind it, a next step, and the **receivers and input sources
+used** in that Sweep (phone Wi-Fi and Bluetooth, cell watch, GPS, each external SDR with its tuner, sweep
+count and whether a baseline was compared, and Network Check with the network name), plus the ones **not
+used**. It also appears as a card under Reports → Debrief (**Show operator summary**).
+
+| Level | Score |
+|---|---|
+| Low | 0–24 |
+| Guarded | 25–49 |
+| Elevated | 50–74 |
+| High | 75–100 |
+
+It weighs new or stronger high-threat SDR signals against the baseline, camera-like devices from Network
+Check, known surveillance and tracker signatures, radios that stayed with the phone, 2G/3G downgrades and
+unfamiliar cells, and GNSS interference. Each family is capped so one noisy source can't dominate.
+
+The level is based only on what the listed receivers received during that Sweep. It is an indicator, not a
+probability, and not a clearance: devices that were off, silent, wired or outside the receivers' ranges
+would not appear. The report says so next to the level.
+
 ### Email report + raw data
 
 Attaches the PDF report, the raw sweep data (CSV and JSON lines), one SDR signal list per receiver and
@@ -297,8 +325,10 @@ network fault.
 
 ## Offline by design
 
-The app works with no SIM, no Wi-Fi and no mobile data. The only time it contacts the internet is when an
-operator taps **Check in online** for the yearly subscription, and that can be done offline by QR instead.
+The app works with no SIM, no Wi-Fi and no mobile data. The only internet contact is the subscription
+check-in (the device code and app version), either when the operator taps **Check in online** or
+automatically when the phone already has internet. Automatic check-in can be turned off, and a phone that
+never goes online activates by QR code instead.
 
 | Normally online | In SITR |
 |---|---|
@@ -315,8 +345,8 @@ never leaves the phone. SITR uses it only for:
 1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
 2. the optional TAK feed, if an operator turns it on and enters an address on a local network
 3. the optional Network Check, which talks only to devices on the Wi-Fi network the phone has joined
-4. **Check in online** in Settings → Activation, which sends only the device code and app version to
-   redonecollective.com when the operator taps it
+4. the subscription check-in in Settings → Activation, which sends only the device code and app version to
+   redonecollective.com when the operator taps it, or automatically when online (can be turned off)
 
 The "install other apps" permission has been removed.
 

@@ -1702,6 +1702,12 @@ data class AppSettings(
     val activationCode: String = "",
     /** Latest epoch day the app has seen, phone clock or GPS, so a clock set back can't stretch a code. */
     val activationSeenDay: Int = 0,
+    /** Check in with the website by itself when the phone is online (weekly, daily near expiry). */
+    val activationAutoCheckIn: Boolean = true,
+    /** Last time the website answered a check-in, epoch ms. */
+    val activationLastCheckMs: Long = 0L,
+    /** Key of the last renewal reminder shown, so each milestone shows once. */
+    val activationLastReminder: String = "",
     /**
      * Days after a place is opened. 0 is none: the first visit is the only quiet one.
      * Missing JSON is 3, the same start trusted networks use.
