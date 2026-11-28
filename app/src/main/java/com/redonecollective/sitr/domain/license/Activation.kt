@@ -216,6 +216,36 @@ object Activation {
         }
     }
 
+    /** A renewal reminder to show once; [key] changes with each milestone and each new code. */
+    data class Reminder(val key: String, val title: String, val text: String)
+
+    /**
+     * The reminder due for [s], if any: 30, 7 and 1 days before expiry, when the grace period starts, and
+     * when the receivers lock. The caller shows it when [Reminder.key] differs from the last one shown.
+     */
+    fun reminderFor(s: Status, dayText: (Int) -> String): Reminder? {
+        val lic = s.license ?: return null
+        val exp = lic.expiresDay
+        val date = dayText(exp)
+        return when (s.state) {
+            State.EXPIRING -> when {
+                s.daysLeft <= 1 -> Reminder("w1:$exp", "SITR subscription ends tomorrow", "Renew at redonecollective.com, then check in. Expires $date.")
+                s.daysLeft <= 7 -> Reminder("w7:$exp", "SITR subscription ends in ${s.daysLeft} days", "Renew at redonecollective.com, then check in. Expires $date.")
+                else -> Reminder("w30:$exp", "SITR subscription renews soon", "Your external receivers are active until $date. Check in after renewing.")
+            }
+            State.GRACE -> Reminder("grace:$exp", "SITR subscription expired", "External receivers keep working for ${s.daysLeft} more days. Renew and check in to keep them.")
+            State.EXPIRED -> Reminder("expired:$exp", "External receivers locked", "Your SITR subscription ended $date. Renew at redonecollective.com and check in to unlock.")
+            else -> null
+        }
+    }
+
+    /** Days between silent check-ins: weekly while active, daily near and after expiry, never before activation. */
+    fun checkInIntervalDays(s: Status): Int? = when (s.state) {
+        State.ACTIVE -> 7
+        State.EXPIRING, State.GRACE, State.EXPIRED -> 1
+        else -> null
+    }
+
     /** One line for Settings and the receiver screens. */
     fun describe(s: Status, dayText: (Int) -> String): String = when (s.state) {
         State.NONE -> "Not activated. External receivers need a yearly subscription."

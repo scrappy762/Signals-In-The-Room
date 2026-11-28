@@ -50,8 +50,8 @@ verifies one. Port that function to your server's language, or call the script.
 
 ## Check-in endpoint
 
-`POST https://redonecollective.com/api/sitr/check-in` (change `CHECK_IN_URL` in `ActivationKeys.kt`
-if it lives elsewhere).
+`POST https://www.redonecollective.com/_functions/sitrCheckIn` (a Wix Velo HTTP function; the code is in
+[`website/wix/`](../website/wix/README.md). Change `CHECK_IN_URL` in `ActivationKeys.kt` if it moves).
 
 Request body (JSON):
 
@@ -77,6 +77,25 @@ Rules for the server:
   answer support questions.
 - **Rate limit** the endpoint per IP and per device code.
 - The app sends nothing else: no location, no scan data, no personal details.
+
+## Automatic check-in and reminders
+
+A daily background job in the app:
+
+- **Checks in silently** when the phone already has a validated internet connection and automatic check-in
+  is on (Settings → Activation, on by default): weekly while active, daily in the last 30 days, the grace
+  period and after expiry. It never checks in before the first activation.
+- **Takes the server's answer**: the newest code replaces the stored one, including an earlier date an admin
+  has set, so admin changes reach phones at their next check-in.
+- **Shows reminders** as notifications at 30, 7 and 1 days before expiry, when the grace period starts, and
+  when the receivers lock. Each shows once per code.
+
+## Admin renewal dates
+
+Each `SitrDevices` row may carry `expiresOverride` (and `adminNote`). When set, codes for that device expire
+on that date and no Pricing Plan order is needed: use it to extend, shorten or comp access, and for
+companies that pay by invoice. The "SITR Admin" page (`website/wix/pages/sitr-admin.js`) sets it, creates
+the device row if needed, and shows the new code and QR. Clearing it returns the device to billing.
 
 ## What the app does at each state
 

@@ -14,7 +14,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.redonecollective.sitr.BuildConfig
 import com.redonecollective.sitr.domain.license.Activation
-import com.redonecollective.sitr.domain.license.ActivationKeys
+import com.redonecollective.sitr.data.ActivationManager
+import com.redonecollective.sitr.domain.OperatorSummary
+import com.redonecollective.sitr.domain.ExtraAttentionHit
+import com.redonecollective.sitr.data.ActivationWorker
 import com.redonecollective.sitr.SitrApp
 import com.redonecollective.sitr.domain.AppUpdate
 import com.redonecollective.sitr.domain.AppUpdateDecision
@@ -1104,15 +1107,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     // ---------- yearly activation for the external receivers ----------
 
-    private val deviceHash: ByteArray by lazy {
-        val id = runCatching {
-            android.provider.Settings.Secure.getString(app.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
-        }.getOrNull()
-        Activation.deviceHash(id ?: "unknown-device")
-    }
+    private val activationManager = ActivationManager(app)
 
     /** What the customer registers on the website, e.g. "K7Q2-9XMA-B4D1R". */
-    val deviceCode: String get() = Activation.deviceCode(deviceHash)
+    val deviceCode: String get() = activationManager.deviceCode
 
     private val _activation = MutableStateFlow(Activation.Status(Activation.State.NONE))
     val activation: StateFlow<Activation.Status> = _activation.asStateFlow()
@@ -1126,89 +1124,46 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     init {
         sdr.allowed = { _activation.value.unlocked }
         refreshActivation()
+        runCatching { ActivationWorker.schedule(app) }
     }
-
-    private fun gpsDay(): Int? = runCatching {
-        val lm = app.getSystemService(android.location.LocationManager::class.java)
-        lm?.getLastKnownLocation(android.location.LocationManager.GPS_PROVIDER)?.time
-            ?.let { (it / 86_400_000L).toInt() }
-    }.getOrNull()
-
-    private fun today(): Int = java.time.LocalDate.now().toEpochDay().toInt()
-
-    /** Any-device test codes count only when a development key signed them. */
-    private fun masterAllowed(code: String): Boolean = Activation.verify(code, ActivationKeys.masterCapable) != null
 
     /** Re-checks the stored code against today's date, GPS time and the latest day already seen. */
-    fun refreshActivation(code: String = app.config.settings.activationCode) {
-        val s = app.config.settings
-        val today = today()
-        val seen = maxOf(s.activationSeenDay, gpsDay() ?: 0)
-        val status = Activation.status(code, ActivationKeys.trusted, deviceHash, today, seen, allowAnyDevice = masterAllowed(code))
+    fun refreshActivation() {
+        val status = activationManager.status()
         _activation.value = status
-        val nextSeen = if (status.state == Activation.State.CLOCK_BACK) seen else maxOf(seen, today)
-        if (nextSeen > s.activationSeenDay) updateSettings { it.copy(activationSeenDay = nextSeen) }
+        viewModelScope.launch { activationManager.recordSeen(status) }
     }
 
-    fun activationDayText(day: Int): String =
-        java.time.LocalDate.ofEpochDay(day.toLong()).format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy", java.util.Locale.US))
+    fun activationDayText(day: Int): String = activationManager.dayText(day)
 
     /** Saves a typed, pasted or scanned code if it is genuine and for this phone. */
     fun enterActivationCode(code: String) {
-        val clean = code.trim()
-        val status = Activation.status(clean, ActivationKeys.trusted, deviceHash, today(), maxOf(app.config.settings.activationSeenDay, gpsDay() ?: 0), allowAnyDevice = masterAllowed(clean))
-        when (status.state) {
-            Activation.State.NONE, Activation.State.INVALID, Activation.State.OTHER_DEVICE -> {
-                _activationMessage.value = Activation.describe(status, ::activationDayText)
-            }
-            else -> {
-                updateSettings { it.copy(activationCode = clean) }
+        viewModelScope.launch {
+            val status = activationManager.store(code)
+            if (activationManager.acceptable(status)) {
                 _activation.value = status
-                _activationMessage.value = if (status.unlocked) "Activated. " + Activation.describe(status, ::activationDayText) else Activation.describe(status, ::activationDayText)
+                _activationMessage.value = (if (status.unlocked) "Activated. " else "") + Activation.describe(status, ::activationDayText)
+            } else {
+                _activationMessage.value = Activation.describe(status, ::activationDayText)
             }
         }
     }
 
-    /** Online check-in: asks the website for this year's code. Needs a brief internet connection. */
+    /** Online check-in: asks the website for this phone's current code. */
     fun checkInOnline() {
         if (_activationBusy.value) return
         _activationBusy.value = true
         _activationMessage.value = "Checking in\u2026"
         viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching {
-                    val conn = java.net.URL(ActivationKeys.CHECK_IN_URL).openConnection() as java.net.HttpURLConnection
-                    try {
-                        conn.requestMethod = "POST"
-                        conn.connectTimeout = 15_000
-                        conn.readTimeout = 15_000
-                        conn.doOutput = true
-                        conn.setRequestProperty("Content-Type", "application/json")
-                        conn.setRequestProperty("User-Agent", "Signals in the Room/${BuildConfig.VERSION_NAME}")
-                        val body = "{\"device\":\"$deviceCode\",\"app\":\"${BuildConfig.VERSION_NAME}\"}"
-                        conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
-                        val code = conn.responseCode
-                        val text = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                            ?.bufferedReader()?.use { it.readText().take(4096) }.orEmpty().trim()
-                        code to text
-                    } finally {
-                        conn.disconnect()
-                    }
-                }
-            }
+            val result = activationManager.checkIn()
             _activationBusy.value = false
-            val (http, text) = result.getOrNull() ?: (-1 to "")
-            if (http in 200..299) {
-                enterActivationCode(text)
-            } else {
-                _activationMessage.value = when (http) {
-                    -1 -> "Couldn't reach the server. Connect to the internet for a moment, or use Scan QR from your account page."
-                    402 -> "No active subscription for this phone. Renew at redonecollective.com, then check in again."
-                    404 -> "This phone isn't registered yet. Add device code $deviceCode to your account at redonecollective.com."
-                    else -> "Check-in failed (server answered $http). Try again, or use Scan QR."
-                }
-            }
+            _activationMessage.value = result.message
+            refreshActivation()
         }
+    }
+
+    fun setAutoCheckIn(on: Boolean) {
+        viewModelScope.launch { activationManager.setAutoCheckIn(on) }
     }
 
     fun clearActivationMessage() {
@@ -4661,7 +4616,58 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         publishExport(roof, building)
-        return withSdrSection(doc)
+        val withRf = withSdrSection(doc)
+        val from = window?.startAt ?: Long.MIN_VALUE
+        val to = window?.endAt ?: Long.MAX_VALUE
+        val summary = operatorSummary(
+            phoneRadiosHeard = devices.size,
+            attention = withRf.extraAttention,
+            followerAlert = withRf.trackingAlert,
+            cellKinds = (source?.cells ?: app.cells.marks()).filter { it.at in from..to }.map { it.kind },
+            gnssKinds = (source?.gnss ?: app.gnss.marks()).filter { it.at in from..to }.map { it.kind },
+            gpsUsed = path.isNotEmpty(),
+        )
+        _operator.value = summary
+        return withRf.copy(operator = summary)
+    }
+
+    private val _operator = MutableStateFlow<OperatorSummary.Result?>(null)
+
+    /** Summary from the last report built, for the Reports screen card. */
+    val operator: StateFlow<OperatorSummary.Result?> = _operator.asStateFlow()
+
+    private fun operatorSummary(
+        phoneRadiosHeard: Int,
+        attention: List<ExtraAttentionHit>,
+        followerAlert: Boolean,
+        cellKinds: List<String>,
+        gnssKinds: List<String>,
+        gpsUsed: Boolean,
+    ): OperatorSummary.Result {
+        val netInput = net.operatorInput()
+        val notUsed = sdr.unusedLabels() + (if (netInput == null) listOf("Network Check (devices on joined Wi-Fi)") else emptyList())
+        return OperatorSummary.compute(
+            OperatorSummary.Inputs(
+                phoneRadiosHeard = phoneRadiosHeard,
+                attention = attention,
+                followerAlert = followerAlert,
+                cellKinds = cellKinds,
+                gnssKinds = gnssKinds,
+                gpsUsed = gpsUsed,
+                sdr = sdr.operatorInputs(),
+                net = netInput,
+                notUsed = notUsed,
+            ),
+        )
+    }
+
+    /** Builds the report in the background just to refresh the operator summary card. */
+    fun refreshOperatorSummary() {
+        if (_export.value.active) return
+        viewModelScope.launch {
+            runCatching { fieldDebriefDoc(0.46f) }
+            _export.value = ExportUi()
+        }
     }
 
     /** Adds the external SDR summaries and the Network Check as the report's last sections. */

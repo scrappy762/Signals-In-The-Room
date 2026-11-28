@@ -13,7 +13,7 @@ object ActivationKeys {
     const val DEV = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIvFDwtdBzOq4dK+k/ocGNDv5khxjxGNIyCyxFgOwVzfegK/ee42E8RfDQuOwJBWRcpkCBcGMpwfpybNwf/dVEg=="
 
     /** Check-in endpoint on the website. See docs/activation.md. */
-    const val CHECK_IN_URL = "https://redonecollective.com/api/sitr/check-in"
+    const val CHECK_IN_URL = "https://www.redonecollective.com/_functions/sitrCheckIn"
 
     val trusted: List<PublicKey> by lazy { listOf(DEV).map(Activation::publicKey) }
 

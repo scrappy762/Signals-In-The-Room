@@ -27,6 +27,7 @@ import com.redonecollective.sitr.domain.DebriefDoc
 import com.redonecollective.sitr.domain.RfRow
 import com.redonecollective.sitr.domain.RfReport
 import com.redonecollective.sitr.domain.NetReport
+import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.NetRow
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.domain.FlockApproach
@@ -167,6 +168,10 @@ object DebriefPdf {
         val out = ArrayList<Block>()
         out += titleBlock(doc.pdfTitle)
         out += spacer(6f)
+        doc.operator?.let { op ->
+            operatorBlocks(op).forEach { out += it }
+            out += spacer(8f)
+        }
         out += sectionHead("", LanguageText.text("ui.disclaimer.label"), alert = false)
         doc.disclaimer.split("\n\n").forEach { para ->
             chunkText(para.trim().ifBlank { " " }, CONTENT_W, 9.5f, muted = false).forEach { sl ->
@@ -623,6 +628,56 @@ object DebriefPdf {
                 canvas.restore()
             }
         }
+    }
+
+    private fun levelColor(level: OperatorSummary.Level): Int = when (level) {
+        OperatorSummary.Level.LOW -> Color.parseColor("#2E7D32")
+        OperatorSummary.Level.GUARDED -> Color.parseColor("#2978D5")
+        OperatorSummary.Level.ELEVATED -> AMBER_PDF
+        OperatorSummary.Level.HIGH -> SIGNAL_RED_PDF
+    }
+
+    /** Operator summary: level bar, caveat, reasons, next step, receivers used and not used. */
+    private fun operatorBlocks(op: OperatorSummary.Result): List<Block> {
+        val out = ArrayList<Block>()
+        val bar = 30f
+        out += Block(bar, keepWithNext = true) { canvas, y ->
+            val fill = Paint().apply { color = levelColor(op.level); style = Paint.Style.FILL }
+            canvas.drawRect(MARGIN - 4f, y, PAGE_W - MARGIN + 4f, y + bar, fill)
+            val title = Paint().apply {
+                color = Color.WHITE
+                textSize = 13f
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                isAntiAlias = true
+                letterSpacing = 0.04f
+            }
+            canvas.drawText("OPERATOR SUMMARY  \u00b7  ${op.level.label.uppercase()}", MARGIN + 4f, y + 20f, title)
+            val score = "${op.score} / 100"
+            canvas.drawText(score, PAGE_W - MARGIN - 4f - title.measureText(score), y + 20f, title)
+        }
+        out += spacer(4f)
+        out += textBlock(layout(op.caveat, CONTENT_W, 8.5f, muted = true))
+        out += spacer(6f)
+        out += rfLabelBlock("REASONS")
+        if (op.reasons.isEmpty()) {
+            out += textBlock(layout("No findings from these receivers.", CONTENT_W, 9.5f, muted = false))
+        } else {
+            op.reasons.forEach { out += textBlock(layout("\u2022  ${it.text}", CONTENT_W, 9.5f, muted = false)) }
+        }
+        out += spacer(4f)
+        out += rfLabelBlock("NEXT STEP")
+        out += textBlock(layout(op.nextStep, CONTENT_W, 9.5f, muted = false, bold = true))
+        out += spacer(4f)
+        out += rfLabelBlock("RECEIVERS AND INPUT SOURCES USED")
+        op.sources.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = false)) }
+        if (op.notUsed.isNotEmpty()) {
+            out += spacer(2f)
+            out += rfLabelBlock("NOT USED IN THIS SWEEP")
+            op.notUsed.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = true)) }
+        }
+        out += spacer(4f)
+        out += ruleBlock()
+        return out
     }
 
     private fun rfLabelBlock(text: String) = Block(16f, keepWithNext = true) { canvas, y ->

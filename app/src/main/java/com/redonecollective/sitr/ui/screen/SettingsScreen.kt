@@ -1122,7 +1122,7 @@ fun SettingsScreen(
                 DeleteDataPage(vm)
             }
             if (topic == SettingsTopic.ACTIVATION) {
-                ActivationPage(vm)
+                ActivationPage(vm, settings)
             }
             if (topic == SettingsTopic.BACKUP) {
             SectionCard(LanguageText.text("settings.topic.backup"), showTitle = false) {
@@ -2087,7 +2087,7 @@ private fun openUrl(context: android.content.Context, url: String) {
 
 /** Settings → Activation: yearly subscription for the external receivers. */
 @Composable
-private fun ActivationPage(vm: SitrViewModel) {
+private fun ActivationPage(vm: SitrViewModel, settings: AppSettings) {
     LaunchedEffect(Unit) { vm.refreshActivation() }
     val status by vm.activation.collectAsStateWithLifecycle()
     val busy by vm.activationBusy.collectAsStateWithLifecycle()
@@ -2127,6 +2127,21 @@ private fun ActivationPage(vm: SitrViewModel) {
         Text(
             "Once a year, get this year's code. Online: connect to the internet for a moment and tap Check in. " +
                 "Offline: sign in on your account page from any computer and scan the QR code shown there.",
+            style = MaterialTheme.typography.bodySmall,
+            color = muted,
+        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Check in automatically when online", Modifier.weight(1f))
+            SitrSwitch(settings.activationAutoCheckIn, vm::setAutoCheckIn)
+        }
+        Text(
+            "Weekly while active and daily in the last 30 days, only when the phone already has internet. " +
+                "Sends only the device code and app version. Renewal reminders appear as notifications at 30, 7 and 1 days." +
+                if (settings.activationLastCheckMs > 0L) {
+                    " Last check-in: " + java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.US).format(java.util.Date(settings.activationLastCheckMs)) + "."
+                } else {
+                    ""
+                },
             style = MaterialTheme.typography.bodySmall,
             color = muted,
         )
