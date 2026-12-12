@@ -637,7 +637,10 @@ object DebriefPdf {
         OperatorSummary.Level.HIGH -> SIGNAL_RED_PDF
     }
 
-    /** Operator summary: level bar, caveat, reasons, next step, receivers used and not used. */
+    /**
+     * Summary for the client: level bar, one-line verdict, findings in plain words, recommendation,
+     * what was covered and the limits. The operator's score and technical lines come last, small.
+     */
     private fun operatorBlocks(op: OperatorSummary.Result): List<Block> {
         val out = ArrayList<Block>()
         val bar = 30f
@@ -651,29 +654,38 @@ object DebriefPdf {
                 isAntiAlias = true
                 letterSpacing = 0.04f
             }
-            canvas.drawText("OPERATOR SUMMARY  \u00b7  ${op.level.label.uppercase()}", MARGIN + 4f, y + 20f, title)
-            val score = "${op.score} / 100"
-            canvas.drawText(score, PAGE_W - MARGIN - 4f - title.measureText(score), y + 20f, title)
+            canvas.drawText("SUMMARY  \u00b7  ${op.level.label.uppercase()}", MARGIN + 4f, y + 20f, title)
         }
-        out += spacer(4f)
-        out += textBlock(layout(op.caveat, CONTENT_W, 8.5f, muted = true))
         out += spacer(6f)
-        out += rfLabelBlock("REASONS")
+        out += textBlock(layout(op.headline, CONTENT_W, 11f, muted = false, bold = true))
+        out += spacer(6f)
+        out += rfLabelBlock("WHAT WE FOUND")
         if (op.reasons.isEmpty()) {
-            out += textBlock(layout("No findings from these receivers.", CONTENT_W, 9.5f, muted = false))
+            out += textBlock(layout("Nothing that stood out.", CONTENT_W, 9.5f, muted = false))
         } else {
-            op.reasons.forEach { out += textBlock(layout("\u2022  ${it.text}", CONTENT_W, 9.5f, muted = false)) }
+            op.reasons.forEach { out += textBlock(layout("\u2022  ${it.plain}", CONTENT_W, 9.5f, muted = false)) }
         }
         out += spacer(4f)
-        out += rfLabelBlock("NEXT STEP")
-        out += textBlock(layout(op.nextStep, CONTENT_W, 9.5f, muted = false, bold = true))
+        out += rfLabelBlock("WHAT WE RECOMMEND")
+        out += textBlock(layout(op.clientNextStep, CONTENT_W, 9.5f, muted = false, bold = true))
         out += spacer(4f)
-        out += rfLabelBlock("RECEIVERS AND INPUT SOURCES USED")
-        op.sources.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = false)) }
-        if (op.notUsed.isNotEmpty()) {
+        out += rfLabelBlock("WHAT THIS CHECK COVERED")
+        op.clientSources.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = false)) }
+        if (op.clientNotUsed.isNotEmpty()) {
             out += spacer(2f)
-            out += rfLabelBlock("NOT USED IN THIS SWEEP")
-            op.notUsed.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = true)) }
+            out += rfLabelBlock("NOT CHECKED THIS TIME")
+            op.clientNotUsed.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9f, muted = true)) }
+        }
+        out += spacer(4f)
+        out += rfLabelBlock("GOOD TO KNOW")
+        out += textBlock(layout(op.clientCaveat, CONTENT_W, 9f, muted = false))
+        out += spacer(6f)
+        out += rfLabelBlock("TECHNICAL DETAILS (FOR THE OPERATOR)")
+        out += textBlock(layout("Indicator score ${op.score} / 100. ${op.caveat}", CONTENT_W, 8f, muted = true))
+        op.reasons.forEach { out += textBlock(layout("\u2022  ${it.text}", CONTENT_W, 8f, muted = true)) }
+        op.sources.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 8f, muted = true)) }
+        if (op.notUsed.isNotEmpty()) {
+            out += textBlock(layout("Not used: ${op.notUsed.joinToString("; ")}", CONTENT_W, 8f, muted = true))
         }
         out += spacer(4f)
         out += ruleBlock()

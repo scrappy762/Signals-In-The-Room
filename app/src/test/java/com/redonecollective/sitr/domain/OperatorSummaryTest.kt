@@ -131,5 +131,48 @@ class OperatorSummaryTest {
         assertTrue(text.contains("Network Check on Hotel Guest (14 devices)"))
         assertTrue(text.contains("Not used in this sweep"))
         assertTrue(text.contains("External SDR 1 MHz – 6 GHz"))
+        // Client wording leaves out hardware names.
+        assertTrue(r.clientSources.any { it.contains("Radio scanner covering 24 MHz – 1.7 GHz, compared against an earlier scan") })
+        assertTrue(r.clientSources.none { it.contains("R820T") })
+        assertTrue(text.contains("Not checked this time"))
+        assertTrue(text.contains("Radio scanner covering 1 MHz – 6 GHz"))
+    }
+
+    @Test
+    fun plainTextLeadsWithTheVerdictAndKeepsTechnicalLinesLast() {
+        val r = OperatorSummary.compute(
+            inputs(
+                sdr = listOf(sdr(true, row("433.920", "NEW"))),
+                net = OperatorSummary.NetInput("Hotel Guest", 14, listOf("192.168.1.64 · Front Cam")),
+            ),
+        )
+        val text = OperatorSummary.plainText(r)
+        val lines = text.lines()
+        assertEquals("SUMMARY: ELEVATED", lines[0])
+        assertEquals(OperatorSummary.headline(OperatorSummary.Level.ELEVATED), lines[1])
+        val technical = text.indexOf("Technical details")
+        assertTrue(technical > text.indexOf("What we found"))
+        // Jargon and the score appear only in the technical part.
+        assertTrue(text.indexOf("noise floor") > technical)
+        assertTrue(text.indexOf("/ 100") > technical)
+        assertTrue(text.contains("“Front Cam”"))
+        assertFalse(r.reasons.first { it.family == OperatorSummary.Family.NETWORK }.plain.contains("192.168"))
+    }
+
+    @Test
+    fun everyReasonHasClientWordingWithoutJargon() {
+        val r = OperatorSummary.compute(
+            inputs(
+                attention = listOf(ExtraAttentionHit("AirTag", "Keys  AA:BB:CC:DD:EE:FF  -60 dBm", "")),
+                follower = true,
+                cells = listOf("2g", "3g", "new"),
+                gnss = listOf("interference", "spoofing"),
+            ),
+        )
+        val jargon = listOf("dB", "noise floor", "GNSS", "cell-site", "baseline", "SDR")
+        r.reasons.forEach { reason ->
+            jargon.forEach { j -> assertFalse("${reason.plain} uses $j", reason.plain.contains(j)) }
+        }
+        assertTrue(r.reasons.any { it.plain.contains("AirTag: Keys)") })
     }
 }
