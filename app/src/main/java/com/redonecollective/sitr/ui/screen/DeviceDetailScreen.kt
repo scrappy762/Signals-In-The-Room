@@ -1083,6 +1083,7 @@ fun DeviceDetailScreen(
                     Spacer(Modifier.padding(4.dp))
                     Text(LanguageText.text("ui.hunt.label"))
                 }
+                TrackerRingCard(device, vm)
             } else {
                 Text(
                     LanguageText.text("ui.hunt.ble.only.wi"),

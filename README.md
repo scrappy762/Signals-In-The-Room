@@ -79,7 +79,8 @@ It is one layer of an inspection, not the whole inspection.
 1. **Listening.** While scanning is on, the app keeps listening with the phone's radios in the
    background: Wi-Fi beacons, Bluetooth advertisements, the serving cell and its neighbors, and GPS. It
    is **passive by default**: it never connects to, transmits to or interferes with other devices. The
-   one exception is the optional [Network Check](#network-check), which the operator runs by hand.
+   two exceptions are the optional [Network Check](#network-check) and [Ring tracker](#finding-a-radio),
+   which the operator runs by hand.
 2. **Identifying.** Each radio is matched against the signature catalog (maker IDs, Bluetooth service
    IDs, names and broadcast patterns). A match gives a likely device type and a note on what it means.
 3. **Recording a Sweep.** A **Sweep** is a named time window. Starting one does not change the radios.
@@ -208,6 +209,29 @@ Tips:
 2. Drive or walk the route. The map shows your path and the radios heard along it.
 3. Watch for tracker and "moving with you" alerts, and cellular downgrade alerts.
 4. Stop the Sweep and make the report, or export map files.
+
+### Finding a radio
+
+- **Search (magnifier on Live).** Type a full or partial MAC address with any separators or none
+  (`a4c1`, `A4:C1:38`, `a4-c1-38` all find `A4:C1:38:…`), or part of a name, vendor, custom name or
+  signature. The Filters tab name and vendor boxes accept partial MACs the same way.
+- **Called out.** The search bar also lists every device that raised an alert (called out) this
+  session, grouped by name. Tap **Called out** to see only those, or one name to see only that device.
+  This is session only and is not saved with the filters.
+- **Ring tracker.** On a tracker's detail page and on Hunt, **Ring tracker** asks the tag to play its
+  sound, the way iPhone and Android unknown-tracker alerts do. This is the one Bluetooth action where
+  **the phone transmits**: it opens a Bluetooth LE connection to the tag and writes one command, after a
+  confirm. Tags only accept a ring from a stranger while they are away from their owner.
+
+  | Tracker | Ring from SITR |
+  |---|---|
+  | AirTag and other Apple Find My accessories | Yes, when separated from the owner |
+  | Google Find Hub tags | Yes, when separated (DULT non-owner sound) |
+  | Any tag advertising the IETF DULT service (`FCB2`) | Yes, when separated |
+  | Pebblebee | Yes |
+  | Samsung SmartTag, Tile, Chipolo (own networks) | No: owner only. Use Hunt |
+
+- **Hunt with Beep on** works for any Bluetooth radio: it ticks faster as the signal gets stronger.
 
 ---
 
@@ -594,6 +618,10 @@ Third-party material (details in [`NOTICE`](NOTICE)):
 
 The HackRF driver is original code written from HackRF's documented USB interface; no GPL library is
 included.
+
+Ring tracker is original code. Its command values come from the IETF DULT accessory protocol draft and
+from those documented in the open-source [AirGuard](https://github.com/seemoo-lab/AirGuard) app
+(Apache License 2.0); no AirGuard code is included.
 
 ---
 

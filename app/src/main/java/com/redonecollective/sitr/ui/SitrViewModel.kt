@@ -15,6 +15,11 @@ import androidx.lifecycle.viewModelScope
 import com.redonecollective.sitr.BuildConfig
 import com.redonecollective.sitr.domain.license.Activation
 import com.redonecollective.sitr.data.ActivationManager
+import com.redonecollective.sitr.domain.CalledOutGroup
+import com.redonecollective.sitr.domain.LiveFind
+import com.redonecollective.sitr.domain.LiveSearch
+import com.redonecollective.sitr.domain.TrackerRing
+import com.redonecollective.sitr.radio.TrackerRinger
 import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.data.ActivationWorker
@@ -232,6 +237,10 @@ data class FlockLayerUi(
 )
 
 data class SitrUi(
+    /** Live find bar state. Session only. */
+    val find: LiveFind = LiveFind(),
+    /** Radios that raised an alert this session, grouped by row label. */
+    val calledOut: List<CalledOutGroup> = emptyList(),
     val devices: List<Sighting> = emptyList(),
     val filtered: List<Sighting> = emptyList(),
     val fleets: List<Fleet> = emptyList(),
@@ -365,6 +374,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     private val _beepSnap = MutableStateFlow(BeepSnap())
     val beepSnap: StateFlow<BeepSnap> = _beepSnap
     private val lastAlertAt = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** Live find bar: MAC / text search and the called-out device filter. Session only. */
+    private val _liveFind = MutableStateFlow(LiveFind())
     private val _alertedKeys = MutableStateFlow<Set<String>>(emptySet())
     val alertedKeys: StateFlow<Set<String>> = _alertedKeys
     private val clock = MutableStateFlow(System.currentTimeMillis())
@@ -705,8 +716,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         },
         lastAlertAt,
         app.tak.status,
-        floodHide,
-    ) { tripleA, quad, alerts, takStatus, hide ->
+        combine(floodHide, _liveFind) { h, f -> h to f },
+    ) { tripleA, quad, alerts, takStatus, hideFind ->
+        val (hide, find) = hideFind
         val (devices, stats, config) = tripleA
         val sel = quad[0] as String?
         val fleetDraft = quad[1] as Fleet?
@@ -740,8 +752,27 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             emptySet()
         }
+        val signatureNamesOf = { d: Sighting -> d.fleetIds.mapNotNull { fleetNames[it] } }
+        val calledOutLabels = HashMap<String, String>()
+        for (d in labeled) {
+            if (d.key !in alerts) continue
+            calledOutLabels[d.key] = LiveSearch.label(d, watchNames[d.key], signatureNamesOf(d))
+        }
+        val calledOutGroups = LiveSearch.groups(calledOutLabels.values.toList())
         val filtered = labeled.filter { device ->
             if (hiddenFlood.isNotEmpty() && device.key in hiddenFlood) return@filter false
+            if (find.active() &&
+                !LiveSearch.keep(
+                    device,
+                    find,
+                    calledOut = device.key in calledOutLabels,
+                    label = calledOutLabels[device.key].orEmpty(),
+                    customName = watchNames[device.key],
+                    signatureNames = signatureNamesOf(device),
+                )
+            ) {
+                return@filter false
+            }
             if (!filters.pass(
                     device,
                     config.filter,
@@ -868,6 +899,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             phoneLat = phone?.first,
             phoneLon = phone?.second,
             travelDeg = app.travelDeg,
+            find = find,
+            calledOut = calledOutGroups,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -960,7 +993,22 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         locationEpoch.value = locationEpoch.value + 1
     }
 
+    /** Rings a separated tracker. The one place SITR transmits. */
+    private val ringer = TrackerRinger(app)
+    val ringState: StateFlow<TrackerRinger.State> = ringer.state
+
+    fun ringTracker(device: Sighting) {
+        val verdict = TrackerRing.verdict(device) ?: return
+        if (verdict.protocols.isEmpty()) return
+        ringer.ring(device.key, device.mac, verdict.protocols)
+    }
+
+    fun stopRing() = ringer.stop()
+
+    fun clearRing() = ringer.clear()
+
     override fun onCleared() {
+        runCatching { ringer.stop() }
         runCatching { app.unregisterReceiver(locationReceiver) }
         super.onCleared()
     }
@@ -2574,6 +2622,27 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val notice = app.sits.ui.value.notice ?: return
         _export.value = ExportUi(noticeTitle = "Sweeps", noticeMessage = notice)
         app.sits.consumeNotice()
+    }
+
+    fun toggleLiveFind() {
+        _liveFind.update { if (it.open) it.cleared().copy(open = false) else it.copy(open = true) }
+    }
+
+    fun setLiveQuery(query: String) {
+        _liveFind.update { it.copy(query = query.take(64)) }
+    }
+
+    fun setCalledOutOnly(on: Boolean) {
+        _liveFind.update { it.copy(calledOutOnly = on, label = if (on) it.label else null) }
+    }
+
+    /** Null clears the one-device pick. A label also turns Called out on. */
+    fun setCalledOutLabel(label: String?) {
+        _liveFind.update { it.copy(label = label, calledOutOnly = it.calledOutOnly || label != null) }
+    }
+
+    fun clearLiveFind() {
+        _liveFind.update { it.cleared() }
     }
 
     fun updateFilter(transform: (FilterState) -> FilterState) {

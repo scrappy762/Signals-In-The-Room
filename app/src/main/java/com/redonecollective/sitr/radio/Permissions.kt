@@ -43,4 +43,10 @@ object RadioPermissions {
         }
 
     fun granted(context: Context): Boolean = missing(context).isEmpty()
+
+    /** Bluetooth connect, for ringing a tracker. Below Android 12 the install-time grant covers it. */
+    fun canConnect(context: Context, sdk: Int = Build.VERSION.SDK_INT): Boolean {
+        val perm = if (sdk >= 31) Manifest.permission.BLUETOOTH_CONNECT else Manifest.permission.BLUETOOTH
+        return ContextCompat.checkSelfPermission(context, perm) == PackageManager.PERMISSION_GRANTED
+    }
 }

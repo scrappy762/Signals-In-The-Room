@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Lan
 import com.redonecollective.sitr.ui.screen.NetworkCheckScreen
 import com.redonecollective.sitr.domain.OperatingMode
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -761,6 +762,19 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                 "Switch between Static Sweep and Mobile Survey",
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
+                        }
+                        if (route == "live") {
+                            IconButton(onClick = vm::toggleLiveFind) {
+                                Icon(
+                                    Icons.Outlined.Search,
+                                    LanguageText.text("find.open"),
+                                    tint = if (state.find.open || state.find.active()) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                )
+                            }
                         }
                         if (route == "live") {
                             IconButton(
