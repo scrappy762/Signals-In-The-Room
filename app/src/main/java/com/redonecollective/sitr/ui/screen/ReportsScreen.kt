@@ -1438,23 +1438,49 @@ private fun OperatorSummaryCard(vm: SitrViewModel, exporting: Boolean) {
                 com.redonecollective.sitr.domain.OperatorSummary.Level.HIGH -> androidx.compose.ui.graphics.Color(0xFFD7263D)
             }
             Text(
-                "${current.level.label.uppercase()}  \u00b7  ${current.score} / 100",
+                current.level.label.uppercase(),
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
                 color = tint,
             )
-            Text(current.caveat, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            Text(
+                current.headline,
+                style = MaterialTheme.typography.bodyLarge,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+            Text("What we found", style = MaterialTheme.typography.labelLarge)
             if (current.reasons.isEmpty()) {
-                Text("No findings from these receivers.", style = MaterialTheme.typography.bodyMedium)
+                Text("Nothing that stood out.", style = MaterialTheme.typography.bodyMedium)
             } else {
-                current.reasons.forEach { Text("\u2022 ${it.text}", style = MaterialTheme.typography.bodyMedium) }
+                current.reasons.forEach { Text("\u2022 ${it.plain}", style = MaterialTheme.typography.bodyMedium) }
             }
-            Text("Next step: ${current.nextStep}", style = MaterialTheme.typography.bodyMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
-            Text("Receivers and input sources used", style = MaterialTheme.typography.labelLarge)
-            current.sources.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall) }
-            if (current.notUsed.isNotEmpty()) {
-                Text("Not used in this sweep", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
-                current.notUsed.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            Text(
+                "What we recommend: ${current.clientNextStep}",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+            )
+            Text("What this check covered", style = MaterialTheme.typography.labelLarge)
+            current.clientSources.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall) }
+            if (current.clientNotUsed.isNotEmpty()) {
+                Text("Not checked this time", style = MaterialTheme.typography.labelLarge, color = scheme.onSurfaceVariant)
+                current.clientNotUsed.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+            }
+            Text(current.clientCaveat, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+            var technical by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+            androidx.compose.material3.TextButton(onClick = { technical = !technical }) {
+                Text(if (technical) "Hide technical details" else "Show technical details")
+            }
+            if (technical) {
+                Text("Indicator score ${current.score} / 100", style = MaterialTheme.typography.labelLarge)
+                Text(current.caveat, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant)
+                current.reasons.forEach { Text("\u2022 ${it.text}", style = MaterialTheme.typography.bodySmall) }
+                Text("Next step: ${current.nextStep}", style = MaterialTheme.typography.bodySmall)
+                Text("Receivers and input sources used", style = MaterialTheme.typography.labelMedium)
+                current.sources.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall) }
+                if (current.notUsed.isNotEmpty()) {
+                    Text("Not used in this sweep", style = MaterialTheme.typography.labelMedium, color = scheme.onSurfaceVariant)
+                    current.notUsed.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant) }
+                }
             }
         }
         SitrActionButton(
