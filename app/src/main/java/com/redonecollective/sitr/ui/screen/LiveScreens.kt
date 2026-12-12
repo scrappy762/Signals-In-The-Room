@@ -179,6 +179,9 @@ fun LivePane(
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
     Column(Modifier.fillMaxSize()) {
+        if (state.find.open || state.find.active()) {
+            LiveFindBar(state, vm)
+        }
         if (!state.locationOn) {
             LocationOffBanner()
         }
