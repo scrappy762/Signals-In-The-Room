@@ -238,6 +238,13 @@ used** in that Sweep (phone Wi-Fi and Bluetooth, cell watch, GPS, each external 
 count and whether a baseline was compared, and Network Check with the network name), plus the ones **not
 used**. It also appears as a card under Reports → Debrief (**Show operator summary**).
 
+The summary is written so a client with no radio background can read it. It leads with the level and a
+one-sentence verdict, then **What we found** (each finding in everyday words, without frequencies, dB or
+MAC addresses), **What we recommend**, **What this check covered**, **Not checked this time** and **Good
+to know** (the limits). The score and the operator's technical lines (frequencies, noise floor, tuner,
+baseline) follow under **Technical details**; on the Reports card they sit behind **Show technical
+details**.
+
 | Level | Score |
 |---|---|
 | Low | 0–24 |
