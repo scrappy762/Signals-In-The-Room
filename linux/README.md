@@ -8,6 +8,25 @@ looking for, without a SITR-RX1. It is free: no activation and no subscription.
 
 ## Install
 
+### Debian 12 or newer
+
+1. Open the newest passing run of [the build](https://github.com/scrappy762/Signals-In-The-Room/actions)
+   while signed in to GitHub, and download **SITR-Debian** from the bottom of the page.
+2. In a terminal, in your Downloads folder:
+
+   ```sh
+   unzip SITR-Debian-*.zip
+   sudo apt install ./sitr_*_amd64.deb
+   ```
+
+3. Open **Signals in the Room** from your applications.
+
+Everything it needs is installed with it. The computer has to be online for that. It also replaces a copy
+from `install.sh`. To update, install the newer .deb the same way. To remove it: `sudo apt remove sitr`.
+Your jobs are kept either way.
+
+### Fedora
+
 1. Open the newest passing run of [the build](https://github.com/scrappy762/Signals-In-The-Room/actions)
    while signed in to GitHub, and download **SITR-Linux** from the bottom of the page.
 2. In a terminal, in your Downloads folder:
@@ -21,11 +40,11 @@ looking for, without a SITR-RX1. It is free: no activation and no subscription.
 
 3. Open **Signals in the Room** from your applications.
 
-The installer adds the few packages it needs from Fedora or Debian (12 or newer), including Chromium when no similar browser is
+The installer adds the few packages it needs, including Chromium when no similar browser is
 installed. Chromium shows the app's window and makes the PDF. Java is included. To install a newer
 version, do the same again; your jobs are kept. To remove it: `sudo /opt/sitr/uninstall.sh`.
 
-The download is for 64-bit Intel and AMD laptops.
+Both downloads are for 64-bit Intel and AMD laptops.
 
 ## Use
 
@@ -118,4 +137,5 @@ Needs a JDK 17 or newer. The Android SDK is not needed.
 ./gradlew -p linux test installDist   # from the top of the repository
 python3 linux/packaging/test_sitr_radio.py
 linux/packaging/package.sh            # makes linux/build/package/SITR-Linux-….tar.gz
+linux/packaging/deb.sh                # makes the .deb from it
 ```

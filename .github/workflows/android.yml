@@ -103,10 +103,27 @@ jobs:
           FILE=$(linux/packaging/package.sh | tail -1)
           echo "LINUX_PATH=linux/$FILE" >> "$GITHUB_ENV"
           echo "LINUX_NAME=$(basename "$FILE" .tar.gz)" >> "$GITHUB_ENV"
+          DEB=$(linux/packaging/deb.sh | tail -1)
+          echo "DEB_PATH=linux/$DEB" >> "$GITHUB_ENV"
+          echo "DEB_NAME=SITR-Debian-$(basename "$DEB" .deb | cut -d_ -f2)" >> "$GITHUB_ENV"
+
+      - name: Install, update and remove the .deb on Debian
+        run: |
+          for RELEASE in 12 13; do
+            echo "Debian $RELEASE"
+            docker run --rm -v "$PWD/linux/build/package:/p:ro" -v "$PWD/linux/packaging:/t:ro" "debian:$RELEASE" /t/test-deb.sh /p
+          done
 
       - name: Upload Linux app
         uses: actions/upload-artifact@v4
         with:
           name: ${{ env.LINUX_NAME }}
           path: ${{ env.LINUX_PATH }}
+          if-no-files-found: error
+
+      - name: Upload Debian package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.DEB_NAME }}
+          path: ${{ env.DEB_PATH }}
           if-no-files-found: error

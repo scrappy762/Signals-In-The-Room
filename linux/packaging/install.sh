@@ -13,6 +13,11 @@ if [ ! -x "$here/sitr/bin/sitr" ]; then
   exit 1
 fi
 
+if command -v dpkg-query >/dev/null && dpkg-query -W -f '${Status}' sitr 2>/dev/null | grep -q '^install ok installed'; then
+  echo "SITR is already installed from its .deb file. To update it, install the newer .deb instead." >&2
+  exit 1
+fi
+
 for b in chromium chromium-browser google-chrome google-chrome-stable; do
   if command -v "$b" >/dev/null; then have_browser=1; fi
 done
