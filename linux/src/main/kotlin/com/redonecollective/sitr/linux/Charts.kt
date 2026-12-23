@@ -3,6 +3,8 @@ package com.redonecollective.sitr.linux
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.SdrResults
+import com.redonecollective.sitr.domain.sound.SoundView
+import com.redonecollective.sitr.domain.sound.Ultrasound
 import java.util.Locale
 import kotlin.math.max
 
@@ -215,6 +217,42 @@ object Charts {
         for (db in listOf(-40, -60, -80, -100)) s.append("<line x1=\"44\" x2=\"${w - 16}\" y1=\"${y(db)}\" y2=\"${y(db)}\" class=\"grid\"/>").append(text(36, y(db) + 4, "$db", "dim", "text-anchor=\"end\""))
         for (r in rows) s.append("<circle cx=\"${x(r.at)}\" cy=\"${y(r.rssi)}\" r=\"2.6\" class=\"fill-client\"/>")
         return svg(88, "Signal over time", s.toString(), w)
+    }
+
+    /** Live level at each frequency above hearing. Shaded where the microphone seems to hear nothing. */
+    fun sound(v: SoundView, trackHz: Int?): String {
+        val top = v.rate / 2
+        val h = 230
+        val heard = v.columns.filter { it > Ultrasound.FLOOR_DB }
+        if (heard.isEmpty()) return ""
+        val lo = heard.min() - 3
+        val hi = max(heard.max() + 5, lo + 40)
+        fun x(hz: Int) = 20 + ((hz - Ultrasound.LOW_HZ).toDouble() / (top - Ultrasound.LOW_HZ) * (W - 40)).toInt()
+        fun y(db: Float) = 8 + ((hi - db.coerceIn(lo, hi)) / (hi - lo) * (h - 48)).toInt()
+        val s = StringBuilder()
+        if (v.topHz in 1 until top - 1_500) s.append("<rect x=\"${x(max(v.topHz, Ultrasound.LOW_HZ))}\" y=\"8\" width=\"${x(top) - x(max(v.topHz, Ultrasound.LOW_HZ))}\" height=\"${h - 48}\" class=\"deaf\"/>")
+        val step = listOf(1_000, 2_000, 5_000, 10_000, 20_000, 50_000).first { (top - Ultrasound.LOW_HZ) / it <= 10 }
+        for (hz in (Ultrasound.LOW_HZ + step - 1) / step * step..top step step) {
+            s.append("<line x1=\"${x(hz)}\" x2=\"${x(hz)}\" y1=\"8\" y2=\"${h - 40}\" class=\"grid\"/>").append(text(x(hz), h - 24, "${hz / 1000}", "dim", "text-anchor=\"middle\""))
+        }
+        s.append(text(W / 2, h - 6, "kHz" + if (v.topHz in 1 until top - 1_500) " \u00b7 grey = this microphone hears little or nothing here" else "", "dim", "text-anchor=\"middle\""))
+        s.append("<polyline class=\"trace\" points=\"")
+        v.columns.forEachIndexed { i, db -> s.append("${20 + i * (W - 40) / (v.columns.size - 1)},${y(db)} ") }
+        s.append("\"/>")
+        if (trackHz != null && trackHz in Ultrasound.LOW_HZ..top) s.append("<line x1=\"${x(trackHz)}\" x2=\"${x(trackHz)}\" y1=\"8\" y2=\"${h - 40}\" class=\"mark\"/>")
+        return svg(h, "Level at each frequency above hearing", s.toString())
+    }
+
+    /** The followed tone over the last minute, dB over noise. */
+    fun soundHistory(rows: List<Int>): String {
+        fun x(i: Int) = 44 + (i + Ultrasound.HISTORY - rows.size) * (W - 60) / (Ultrasound.HISTORY - 1)
+        fun y(db: Int) = 10 + (60 - db.coerceIn(0, 60)) * 84 / 60
+        val s = StringBuilder()
+        for (db in listOf(0, 20, 40, 60)) s.append("<line x1=\"44\" x2=\"${W - 16}\" y1=\"${y(db)}\" y2=\"${y(db)}\" class=\"grid\"/>").append(text(36, y(db) + 4, "$db", "dim", "text-anchor=\"end\""))
+        s.append("<polyline class=\"trace\" points=\"")
+        rows.forEachIndexed { i, db -> s.append("${x(i)},${y(db)} ") }
+        s.append("\"/>").append(text(W / 2, 114, "Last minute, dB over noise", "dim", "text-anchor=\"middle\""))
+        return svg(120, "Level of the followed sound over the last minute", s.toString())
     }
 
     /** Last full pass of a receiver with the signals to check marked. */

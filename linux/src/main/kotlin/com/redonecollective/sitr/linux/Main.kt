@@ -77,7 +77,8 @@ object Running {
         }
         if (Json.parseToJsonElement(call("jobs")).jsonObject["version"]?.jsonPrimitive?.content == version) return false
         val state = Json.parseToJsonElement(call("state")).jsonObject
-        val busy = state["capturing"]?.jsonPrimitive?.booleanOrNull == true || state["lan"]?.jsonObject?.get("running")?.jsonPrimitive?.booleanOrNull == true
+        fun on(part: String) = state[part]?.jsonObject?.get("running")?.jsonPrimitive?.booleanOrNull == true
+        val busy = state["capturing"]?.jsonPrimitive?.booleanOrNull == true || on("lan") || on("sound")
         if (busy) return false
         call("quit", post = true)
         true

@@ -33,10 +33,11 @@ function toast(msg) {
 }
 const act = (path, body) => call(path, body || {}).then((r) => { refresh(); return r; }).catch((e) => toast(e.message));
 
-const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["report", "Job and report"]];
+const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["sound", "Ultrasound"], ["report", "Job and report"]];
 const RESOLUTIONS = { OPEN: "Not yet resolved", CLEARED: "Found: not malicious", EXPECTED: "Known, expected here", NOT_FOUND: "Could not locate", THREAT: "Found: suspected device" };
 let view = "leads", state = null, home = null, tab = "clusters", wifiTab = "aps", picked = null, drawn = "";
 const sorts = {};
+let mics = { mics: [], missing: "" }, micPick = "";
 let nets = { adapters: [], networks: [] }, permitted = false;
 const setup = { card: "", lan: false, phase: "ROOM", wifi: true, bt: true, sdr: "", preset: "FULL" };
 
@@ -82,8 +83,8 @@ function sureDelete(button, job) {
 
 function side() {
   const open = state.leads.filter((l) => l.resolution === "OPEN" && l.priority !== "LOW").length;
-  const count = { leads: open, wifi: state.aps.length + state.clients.length, bluetooth: state.ble.length, spectrum: state.rf.length, network: state.scans.reduce((n, s) => n + s.hosts.length, 0) };
-  $("nav").replaceChildren(...VIEWS.map(([id, name]) => el("button", { class: view === id ? "on" : "", "aria-current": view === id ? "page" : "false", onclick: () => { view = id; drawn = ""; $("detail").hidden = true; picked = null; $("main").scrollTop = 0; render(true); } },
+  const count = { leads: open, wifi: state.aps.length + state.clients.length, bluetooth: state.ble.length, spectrum: state.rf.length, sound: state.sound.running ? "listening" : state.sound.tones.length, network: state.scans.reduce((n, s) => n + s.hosts.length, 0) };
+  $("nav").replaceChildren(...VIEWS.map(([id, name]) => el("button", { class: view === id ? "on" : "", "aria-current": view === id ? "page" : "false", onclick: () => { view = id; drawn = ""; $("detail").hidden = true; picked = null; $("main").scrollTop = 0; netAge = 0; render(true); refresh(); } },
     name, count[id] ? el("span", { class: "n" + (id === "leads" ? " warn" : "") }, count[id]) : null)));
 }
 let captureShape = "";
@@ -236,6 +237,32 @@ const pages = {
       { name: "Vs outside", get: (r) => ({ NEW: "New here", STRONGER: "Stronger here", SAME: "Same", NONE: "" }[r.versus]) }, { name: "Band", get: (r) => r.band }, { name: "Notes", get: (r) => r.notes }], state.rf.map((r) => ({ ...r, last: state.now })))
       : el("p", { class: "empty" }, "Pick a spectrum receiver on the left and start a capture. An RTL-SDR or HackRF is needed."),
   ],
+  sound() {
+    const s = state.sound, on = s.running, place = (phase) => () => { setup.phase = phase; captureShape = ""; render(true); };
+    const start = () => act("listen", { mic: micPick || (mics.mics[0] || {}).device || "", phase: setup.phase, zone: $("soundroom") ? $("soundroom").value : "" });
+    return [
+      el("h1", {}, "Ultrasound"),
+      el("p", { class: "sub" }, "Uses the microphone to find sounds too high to hear, from 17 kHz up, such as tracking beacons and motion sensors. Only frequencies and levels are kept. No sound is recorded."),
+      el("div", { class: "card" },
+        on ? el("div", { class: "row" }, el("span", { class: "live" }, "Listening " + (s.phase === "BASELINE" ? "outside" : s.zone ? "in " + s.zone : "in the room")), el("span", { class: "dimt" }, s.mic), el("button", { class: "stop", onclick: (e) => { e.target.disabled = true; act("listenstop"); } }, "Stop listening"))
+          : el("div", { class: "grid" },
+            el("div", { class: "seg", style: "align-self:end", role: "group", "aria-label": "Where are you?" }, el("button", { class: setup.phase === "BASELINE" ? "on" : "", onclick: place("BASELINE") }, "Outside"), el("button", { class: setup.phase === "ROOM" ? "on" : "", onclick: place("ROOM") }, "In the room")),
+            setup.phase === "ROOM" ? el("label", { class: "field" }, "Room", el("input", { type: "text", id: "soundroom", value: state.job.zone, maxLength: 60, placeholder: "Living room" })) : null,
+            mics.mics.length ? el("label", { class: "field" }, "Microphone", el("select", { onchange: (e) => (micPick = e.target.value) }, mics.mics.map((m) => el("option", { value: m.device, selected: m.device === micPick }, m.name)))) : null,
+            el("div", { style: "align-self:end" }, el("button", { class: "go", disabled: !mics.mics.length, onclick: start }, "Start listening"))),
+        s.message ? el("p", { class: on ? "meter" : "warntext", style: "margin:12px 0 0" }, s.message) : null,
+        !on && !mics.mics.length ? el("p", { class: "warntext", style: "margin:12px 0 0" }, mics.missing || "No microphone was found. Plug one in, or turn on the laptop's own.") : null),
+      on ? el("div", { id: "soundlive" }) : null,
+      s.reach && !on ? el("p", { class: "sub" }, s.reach) : null,
+      s.tones.length ? table("sound", [
+        { name: "kHz", cls: "num", get: (r) => r.hz, show: (r) => [r.check ? el("span", { class: "flagged" }, "⚑ ") : null, r.khz + (r.wide ? " (broad)" : "")] },
+        { name: "Over noise", first: true, cls: "num", get: (r) => r.over, show: (r) => r.over + " dB" }, { name: "Heard for", cls: "num", get: (r) => r.heard, show: (r) => r.sec },
+        { name: "Vs outside", get: (r) => ({ NEW: "New here", STRONGER: "Stronger here", SAME: "Same", NONE: "" }[r.versus]) }, { name: "Room", get: (r) => r.zones }, { name: "What usually makes it", get: (r) => r.usual },
+        { name: "", get: () => "", show: (r) => (on ? el("button", { onclick: () => { act("track", { hz: r.hz, wide: r.wide }); $("main").scrollTop = 0; } }, "Find it") : null) }], s.tones.map((t) => ({ ...t, last: state.now })))
+        : el("p", { class: "empty" }, on && s.phase === "BASELINE" ? "Listening for the outside reference. Sounds found here are compared with the room." : s.seconds ? "No ultrasonic sound has stood out from the noise." : "Listen outside first if you can, then in each room for a few minutes. Hold the laptop still, then move it around the room."),
+      !on && (s.seconds || s.baseline) ? el("p", { class: "row dimt" }, s.baseline ? `Outside reference: ${s.baselineSeconds} s.` : "No outside reference yet.", s.baseline ? el("button", { class: "plain", onclick: () => act("soundclear", { outside: true }) }, "Clear reference") : null, s.seconds ? el("button", { class: "plain", onclick: () => act("soundclear", {}) }, "Clear room results") : null) : null,
+    ];
+  },
   report() {
     const j = state.job, put = (k) => (e) => act("job", { [k]: e.target.value });
     const names = [...new Set([...state.aps.map((a) => a.ssid).filter(Boolean), ...j.clientNetworks])].sort((a, b) => a.localeCompare(b));
@@ -270,12 +297,39 @@ function render(force) {
   // A page being typed in or chosen from is left alone.
   const busy = $("main").contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
   if (!force && (busy || view === "report")) return;
-  const top = $("main").scrollTop, old = $("drawing");
+  const top = $("main").scrollTop, old = $("drawing"), ear = $("soundlive");
   $("main").replaceChildren(...pages[view]().filter(Boolean));
   if (old && $("drawing") && !force) $("drawing").replaceWith(old);
+  if (ear && $("soundlive")) $("soundlive").replaceWith(ear);
   $("main").scrollTop = top;
   draw();
 }
+/** The live microphone reading. Quicker than the rest of the page, so walking toward a sound works. */
+let hearing = false;
+async function hear() {
+  if (hearing || !state || view !== "sound" || !state.sound.running) return;
+  hearing = true;
+  try {
+    const s = await call("sound"), box = $("soundlive");
+    if (!box || !s.svg) return;
+    const warn = s.silent ? "The microphone sends only silence. It is muted or switched off, so nothing can be found." : s.clipped ? "Too loud for the microphone. Move away from the noise or turn the input level down." : s.top && s.top < 18000 ? `This microphone stops near ${Math.round(s.top / 1000)} kHz, so it cannot check for ultrasound. Use another one.` : "";
+    const t = s.track;
+    if (!$("soundwarn")) box.replaceChildren(el("p", { id: "soundwarn", class: "warntext" }), el("div", { id: "soundsvg" }), el("div", { id: "soundtrack" }));
+    $("soundwarn").textContent = warn;
+    $("soundsvg").innerHTML = s.svg;
+    if (!t) return $("soundtrack").replaceChildren();
+    if (!$("trackbig")) $("soundtrack").replaceChildren(el("div", { class: "card" },
+      el("div", { class: "row", style: "justify-content:space-between" }, el("b", { id: "trackname" }), el("button", { onclick: () => act("track", { hz: null }) }, "Stop following")),
+      el("div", { class: "big" }, el("span", { id: "trackbig" }), el("small", {}, " dB over noise")), el("div", { class: "gauge" }, el("i", { id: "trackbar" })),
+      el("p", { class: "sub", id: "trackbest" }), el("div", { id: "tracksvg" })));
+    $("trackname").textContent = `Following ${(t.hz / 1000).toFixed(1)} kHz`;
+    $("trackbig").textContent = t.over || "–";
+    $("trackbar").style.width = Math.min(100, t.over * 1.6) + "%";
+    $("trackbest").textContent = `Strongest so far ${t.best} dB. Turn slowly and point the microphone around, then walk the way the number rises.`;
+    $("tracksvg").innerHTML = t.svg;
+  } catch (e) { /* The page's own refresh reports a lost connection. */ } finally { hearing = false; }
+}
+setInterval(hear, 250);
 let drawing = false;
 async function draw() {
   const want = view === "clusters" ? tab : ["spectrum", "network"].includes(view) ? view : "";
@@ -325,7 +379,7 @@ async function refresh() {
   try {
     if (!home) home = await call("jobs");
     const next = await call("state");
-    if (next.open && netAge++ % 3 === 0) nets = await call("networks");
+    if (next.open && netAge++ % 3 === 0) [nets, mics] = await Promise.all([call("networks"), view === "sound" && !next.sound.running ? call("mics") : mics]);
     lost = 0;
     if (!next.open) { if (state) { state = null; await showHome(); } return; }
     const first = !state || state.job.id !== next.job.id;

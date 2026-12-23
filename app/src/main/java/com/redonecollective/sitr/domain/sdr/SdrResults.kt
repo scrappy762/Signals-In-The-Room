@@ -3,6 +3,7 @@ package com.redonecollective.sitr.domain.sdr
 import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.RfReport
+import com.redonecollective.sitr.domain.sound.SoundResults
 import kotlinx.serialization.Serializable
 
 /** What one external receiver heard. */
@@ -32,17 +33,19 @@ data class SdrResults(
     /** The sweep these belong to, or null when they were taken with no sweep recording. */
     val sitId: String? = null,
     val receivers: Map<ReceiverSource, SdrReceiverResults> = emptyMap(),
+    /** The ultrasound check, made with a microphone and kept with the same sweep. */
+    val sound: SoundResults = SoundResults(),
 ) {
-    val used: Boolean get() = receivers.values.any { it.used }
+    val used: Boolean get() = receivers.values.any { it.used } || sound.used
 
-    /** When the newest signal was heard, or null with no signals. */
-    val lastHeardAt: Long? get() = receivers.values.flatMap { it.raw }.maxOfOrNull { it.lastSeen }
+    /** When the newest signal was heard, or the microphone last listened. Null with neither. */
+    val lastHeardAt: Long? get() = (receivers.values.flatMap { it.raw }.map { it.lastSeen } + listOfNotNull(sound.lastAt.takeIf { it > 0 })).maxOrNull()
 
     fun of(r: ReceiverSource): SdrReceiverResults = receivers[r] ?: SdrReceiverResults()
 
     fun with(r: ReceiverSource, next: SdrReceiverResults) = copy(receivers = receivers + (r to next))
 
-    fun cleared(sitId: String?) = copy(sitId = sitId, receivers = receivers.mapValues { it.value.cleared() })
+    fun cleared(sitId: String?) = copy(sitId = sitId, receivers = receivers.mapValues { it.value.cleared() }, sound = sound.cleared())
 
     fun compared(r: ReceiverSource): List<SdrSweep.Detection> =
         of(r).let { SdrSweep.compare(it.raw, it.baseline, baselineTolFor(cfgFor(r))) }
