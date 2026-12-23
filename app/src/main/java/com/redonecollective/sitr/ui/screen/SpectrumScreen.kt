@@ -1,9 +1,5 @@
 package com.redonecollective.sitr.ui.screen
 
-import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
@@ -43,12 +39,14 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import com.redonecollective.sitr.ui.SdrController
+import com.redonecollective.sitr.ui.rememberSdrConnect
 import com.redonecollective.sitr.ui.component.SitrDropdownField
 import com.redonecollective.sitr.ui.component.SitrSlider
 import com.redonecollective.sitr.ui.component.SitrSwitch
@@ -78,14 +76,7 @@ fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean
     val ui by sdr.ui.collectAsStateWithLifecycle()
     val wide = ui.receiver == ReceiverSource.SDR_1M_6G
     val rangeText = if (wide) "1 MHz \u2013 6 GHz" else "24 MHz \u2013 1.7 GHz"
-    val driver = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            sdr.connect()
-        } else {
-            val detail = result.data?.getStringExtra("detailed_exception_message")
-            sdr.noteDriverFailed(detail)
-        }
-    }
+    val connect = rememberSdrConnect(sdr, ui.receiver)
     val saveCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         uri?.let(sdr::writeCsv)
     }
@@ -111,18 +102,7 @@ fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean
                 ui.message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (!ui.connected) {
-                        Button(onClick = {
-                            if (wide) {
-                                sdr.connectHackRf()
-                            } else {
-                                sdr.noteConnecting()
-                                try {
-                                    driver.launch(Intent(Intent.ACTION_VIEW).setData(Uri.parse(sdr.driverUri())))
-                                } catch (_: ActivityNotFoundException) {
-                                    sdr.noteDriverMissing()
-                                }
-                            }
-                        }) { Text("Connect receiver") }
+                        Button(onClick = connect) { Text("Connect receiver") }
                     } else {
                         if (ui.sweeping) {
                             Button(onClick = sdr::stop) { Text("Stop scan") }
@@ -223,11 +203,11 @@ fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean
 }
 
 @Composable
-private fun SpectrumPlot(ui: com.redonecollective.sitr.ui.SdrUi) {
+internal fun SpectrumPlot(ui: com.redonecollective.sitr.ui.SdrUi, height: Dp = 160.dp) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
         Column(Modifier.padding(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(160.dp)) {
+            Box(Modifier.fillMaxWidth().height(height)) {
                 val values = ui.spectrum
                 Canvas(Modifier.fillMaxSize()) {
                     if (values.isEmpty()) return@Canvas

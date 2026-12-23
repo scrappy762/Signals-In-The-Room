@@ -975,8 +975,15 @@ class SitrApp : Application() {
         return device.key in st.knownKeys || (learning && device.kind == RadioKind.WIFI)
     }
 
+    /**
+     * Friendly marks on radios whose Bluetooth address changes. Kept until the app closes:
+     * a saved mark would sit on an address that is never heard again.
+     */
+    val sessionFriendly = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
+
     fun wouldShowOnLive(device: Sighting): Boolean {
         if (device.gone) return false
+        if (device.key in sessionFriendly.value) return false
         val bleHidden = pairingFlood.hide.value.keys
         val wifiHidden = wifiFlood.hide.value.keys
         if ((bleHidden.isNotEmpty() && device.key in bleHidden) ||
@@ -1020,8 +1027,8 @@ class SitrApp : Application() {
     }
 
     /** Same start the Reports button uses. False when a sit is already open. */
-    suspend fun startNamedSit(name: String): Boolean {
-        val heard = devices.devices.value.filter { !it.gone }
+    suspend fun startNamedSit(name: String, heardSince: Long = 0L): Boolean {
+        val heard = devices.devices.value.filter { !it.gone && it.lastSeen >= heardSince }
         return sits.start(name, heard, config.fleets, config.watchlist) != null
     }
 

@@ -79,6 +79,7 @@ fun HuntScreen(
     demoMode: Boolean = false,
     huntBeep: Boolean = false,
     huntVibrate: Boolean = false,
+    fromLive: Boolean = false,
 ) {
     val hunt by vm.hunt.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -281,7 +282,7 @@ fun HuntScreen(
                     onClick = onBack,
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(LanguageText.text("ui.back.detail"))
+                    Text(if (fromLive) "Back to list" else LanguageText.text("ui.back.detail"))
                 }
                 Row(
                     Modifier.fillMaxWidth(),
