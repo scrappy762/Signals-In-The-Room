@@ -137,25 +137,11 @@ off, and the app contains no transmit code.
 Each external receiver keeps its own results during a Sweep. You can scan with one, disconnect, scan
 with the other, and both appear in the same report.
 
-### Subscription for external receivers
+### Free, with nothing to activate
 
-The app is free. The external receivers (both SDR ranges and the SITR RX-1) need a yearly
-subscription, activated per phone in **Settings → Activation**:
-
-- The page shows this phone's **device code**. Register it once on your account at redonecollective.com.
-- **Check in online** (connect to the internet for a moment), or **scan the QR code** from your account
-  page if the phone must stay offline. Pasting the `SITR1-…` code also works.
-- Codes are checked offline against a public key in the app and last until the paid-through date (or a
-  renewal date set by Red One Collective), with a 30-day grace period after.
-- **Automatic check-in** (on by default, can be turned off on the same page): when the phone already has
-  internet, the app checks in by itself, weekly while active and daily in the last 30 days, so renewals
-  and date changes arrive without anyone tapping anything.
-- **Renewal reminders** appear as notifications 30, 7 and 1 days before expiry, when the grace period
-  starts, and when the receivers lock.
-- Phone scanning, Network Check, reports and saved data never need a subscription.
-
-Server-side details, the code format and the key tool (`scripts/sitr_license.py`) are in
-[`docs/activation.md`](docs/activation.md).
+Every part of the app is free, including the external receivers (both SDR ranges and the SITR RX-1).
+There is no account, code, trial or check-in. Versions before this change needed a yearly subscription for
+the receivers; installing the current version over one of them removes that and keeps saved data.
 
 ### Network Check
 
@@ -381,10 +367,8 @@ network fault.
 
 ## Offline by design
 
-The app works with no SIM, no Wi-Fi and no mobile data. The only internet contact is the subscription
-check-in (the device code and app version), either when the operator taps **Check in online** or
-automatically when the phone already has internet. Automatic check-in can be turned off, and a phone that
-never goes online activates by QR code instead.
+The app works with no SIM, no Wi-Fi and no mobile data. It never contacts Red One Collective or any
+other internet service by itself.
 
 | Normally online | In SITR |
 |---|---|
@@ -393,7 +377,6 @@ never goes online activates by QR code instead.
 | Street maps | **Settings → Maps → Import map file** (raster `.mbtiles`) |
 | Known-camera lists | **Settings → Known cameras → Choose file** (GeoJSON, plain or `.gz`) |
 | Street names in reports | Not used; reports show coordinates |
-| Subscription check-in | **Settings → Activation → Scan QR code** from your account page |
 
 **About the INTERNET permission.** Android requires it for *any* network connection, even one that
 never leaves the phone. SITR uses it only for:
@@ -401,8 +384,6 @@ never leaves the phone. SITR uses it only for:
 1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
 2. the optional TAK feed, if an operator turns it on and enters an address on a local network
 3. the optional Network Check, which talks only to devices on the Wi-Fi network the phone has joined
-4. the subscription check-in in Settings → Activation, which sends only the device code and app version to
-   redonecollective.com when the operator taps it, or automatically when online (can be turned off)
 
 The "install other apps" permission has been removed.
 
@@ -649,7 +630,6 @@ Third-party material (details in [`NOTICE`](NOTICE)):
 | Fast Pair model names (`FastPairModels.kt`) | Compiled by the Fieldwatch author; **not** covered by the MIT grant |
 | Carrier names (`CellPlmnData.kt`) | Android Open Source Project, Apache License 2.0 |
 | Inter typeface | SIL Open Font License 1.1 |
-| ZXing / zxing-android-embedded (QR scanning) | Apache License 2.0 |
 
 The HackRF driver is original code written from HackRF's documented USB interface; no GPL library is
 included.

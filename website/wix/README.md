@@ -1,5 +1,8 @@
 # SITR activation on the Red One Collective Wix site
 
+> **No longer used by the app.** SITR is free and current versions have no activation or check-in. This is
+> kept only for phones still running an older version, which lock the external receivers without a code.
+
 This folder holds the Velo code that sells and issues yearly activation codes for the external receivers in
 the Signals in the Room app. It runs on the live site, redonecollective.com.
 
