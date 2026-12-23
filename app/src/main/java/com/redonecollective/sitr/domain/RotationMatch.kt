@@ -96,7 +96,7 @@ object Rotations {
         links: List<RotationLink>,
         devices: List<Sighting>,
         customNames: Map<String, String> = emptyMap(),
-        mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
         notes: Map<String, String> = emptyMap(),
     ): String? {
         val byKey = devices.associateBy { it.key }
@@ -118,11 +118,14 @@ object Rotations {
                 appendLine("  · Likely one device (${weakest(chain).label} confidence)" + (name?.let { ": $it" } ?: ""))
                 appendLine("    " + keys.mapNotNull { byKey[it]?.mac }.joinToString(" → "))
                 chain.forEach { appendLine("    ${it.why()}.") }
-                keys.filter { it in mineKeys }.mapNotNull { byKey[it]?.mac }.takeIf { it.isNotEmpty() }?.let {
+                keys.filter { it in friendlyKeys }.mapNotNull { byKey[it]?.mac }.takeIf { it.isNotEmpty() }?.let {
                     appendLine("    Marked friendly by the operator on ${it.joinToString(", ")}. The other addresses are likely friendly too.")
                 }
-                keys.mapNotNull { k -> notes[k]?.trim()?.takeIf { it.isNotEmpty() } }.distinct().forEach {
-                    appendLine("    Note: $it")
+                // A friendly device gets the standard wording above, not the operator's note.
+                if (keys.none { it in friendlyKeys }) {
+                    keys.mapNotNull { k -> notes[k]?.trim()?.takeIf { it.isNotEmpty() } }.distinct().forEach {
+                        appendLine("    Note: $it")
+                    }
                 }
             }
             if (unclear > 0) {

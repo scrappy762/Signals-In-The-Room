@@ -18,6 +18,7 @@ object DeviceDetailText {
         signatureNotes: List<Pair<String, String>> = emptyList(),
         fleets: List<Fleet> = emptyList(),
         mine: Boolean = false,
+        friendly: Boolean = false,
         placeLines: List<String> = emptyList(),
         demo: Boolean = false,
         phoneLat: Double? = null,
@@ -47,6 +48,7 @@ object DeviceDetailText {
         if (mine) {
             line(LanguageText.text("ui.marked.mine"), LanguageText.text("device.share.mine"))
         }
+        if (friendly) line(FriendlyCopy.LABEL, FriendlyCopy.STATEMENT)
 
         out.append('\n')
         out.append(LanguageText.text("ui.what.looks.like")).append(": ").append(guess.headline).append('\n')

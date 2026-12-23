@@ -134,6 +134,24 @@ class RadioBookmarksTest {
     }
 
     @Test
+    fun mineAndFriendlyAreSeparateMarks() {
+        val key = "WIFI:00:11:22:33:44:55"
+        val friendly = RadioBookmarks.setFriendly(listOf(fleet), key, true, "Lobby AP")
+        assertEquals(setOf(key), RadioBookmarks.friendlyKeys(friendly))
+        assertTrue(RadioBookmarks.mineKeys(friendly).isEmpty())
+        assertFalse(friendly.last().alert)
+        val mine = RadioBookmarks.setMine(friendly, key, true, "ignored")
+        assertEquals(setOf(key), RadioBookmarks.mineKeys(mine))
+        assertTrue(RadioBookmarks.friendlyKeys(mine).isEmpty())
+        assertEquals("Lobby AP", mine.last().label)
+        val back = RadioBookmarks.setFriendlyOnRow(mine, mine.last().id, true)
+        assertEquals(setOf(key), RadioBookmarks.friendlyKeys(back))
+        assertTrue(RadioBookmarks.mineKeys(back).isEmpty())
+        assertEquals(setOf(key), RadioBookmarks.knownKeys(back))
+        assertTrue(RadioBookmarks.knownKeys(RadioBookmarks.setFriendly(back, key, false, "")).isEmpty())
+    }
+
+    @Test
     fun setMineFillsABlankNameAndLeavesAlert() {
         val created = RadioBookmarks.setMine(listOf(fleet), "WIFI:00:11:22:33:44:55", true, "PS-CRADLEPOINT")
         val row = created.single { it.deviceKey != null }
@@ -237,6 +255,10 @@ class RadioBookmarksTest {
         assertEquals("", RadioBookmarks.pathNote(bookmarked = false, observerNotes = "lot B", mine = false))
         assertEquals("lot B", RadioBookmarks.pathNote(bookmarked = true, observerNotes = "lot B", mine = false))
         assertEquals("Marked mine", RadioBookmarks.pathNote(bookmarked = false, observerNotes = "lot B", mine = true))
+        assertEquals(
+            FriendlyCopy.LINE,
+            RadioBookmarks.pathNote(bookmarked = true, observerNotes = "lot B", mine = false, friendly = true),
+        )
         assertEquals("lot B\nMarked mine", RadioBookmarks.pathNote(bookmarked = true, observerNotes = "lot B", mine = true))
     }
 

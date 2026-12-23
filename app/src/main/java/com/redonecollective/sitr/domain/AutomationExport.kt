@@ -54,14 +54,15 @@ object AutomationExport {
         val custom = RadioBookmarks.labels(watchlist)
         val notes = RadioBookmarks.notes(watchlist)
         val mine = RadioBookmarks.mineKeys(watchlist)
+        val friendly = RadioBookmarks.friendlyKeys(watchlist)
         val extra = devices.filter { it.attentionNotes(fleets).isNotEmpty() }.map { it.key }.toSet()
         val rows = SitExport.rows(devices, radios)
         if (kind == LogExportKind.LOG_CSV || kind == LogExportKind.LOG_JSONL) {
             if (rows.isEmpty()) error(SitExport.emptyHint(kind, radios))
             return if (kind == LogExportKind.LOG_CSV) {
-                SitExport.csv(devices, radios, custom, notes, extra, fleets, mine)
+                SitExport.csv(devices, radios, custom, notes, extra, fleets, mine, friendly)
             } else {
-                SitExport.jsonl(devices, radios, custom, notes, extra, fleets, mine)
+                SitExport.jsonl(devices, radios, custom, notes, extra, fleets, mine, friendly)
             }
         }
         val pins = SitExport.mapRadios(devices, radios)

@@ -15,6 +15,7 @@ class OperatorSummaryTest {
         sdr: List<OperatorSummary.SdrInput> = emptyList(),
         net: OperatorSummary.NetInput? = null,
         notUsed: List<String> = emptyList(),
+        friendly: List<FriendlyDevice> = emptyList(),
     ) = OperatorSummary.Inputs(
         phoneRadiosHeard = 42,
         attention = attention,
@@ -25,6 +26,7 @@ class OperatorSummaryTest {
         sdr = sdr,
         net = net,
         notUsed = notUsed,
+        friendly = friendly,
     )
 
     private fun row(mhz: String, base: String, high: Boolean = true) =
@@ -41,6 +43,29 @@ class OperatorSummaryTest {
         assertEquals(OperatorSummary.Level.ELEVATED, OperatorSummary.Level.of(50))
         assertEquals(OperatorSummary.Level.HIGH, OperatorSummary.Level.of(75))
         assertEquals(OperatorSummary.Level.HIGH, OperatorSummary.Level.of(100))
+    }
+
+    @Test
+    fun friendlyDevicesAreListedAndDoNotRaiseTheLevel() {
+        val hit = ExtraAttentionHit("Ring", "Front door  AA:BB:CC:DD:EE:01  -60 dBm", "A camera.", friendly = true)
+        val r = OperatorSummary.compute(
+            inputs(
+                attention = listOf(hit),
+                friendly = listOf(
+                    FriendlyDevice("Lobby phone", RadioKind.BLE),
+                    FriendlyDevice("Lobby phone", RadioKind.BLE),
+                    FriendlyDevice("Front door", RadioKind.WIFI, listOf("Ring")),
+                ),
+            ),
+        )
+        assertEquals(0, r.score)
+        assertTrue(r.reasons.isEmpty())
+        assertEquals(listOf("Front door (Wi-Fi). Matches Ring", "Lobby phone (Bluetooth, 2 addresses)"), r.friendly)
+        val text = OperatorSummary.plainText(r)
+        assertTrue(text.contains("Devices marked friendly:"))
+        assertTrue(text.contains(FriendlyCopy.CLIENT_NOTE))
+        assertEquals(20, OperatorSummary.compute(inputs(attention = listOf(hit.copy(friendly = false)))).score)
+        assertFalse(OperatorSummary.plainText(OperatorSummary.compute(inputs())).contains("marked friendly"))
     }
 
     @Test

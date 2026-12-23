@@ -397,7 +397,7 @@ class ScanService : LifecycleService() {
         val before = app.tracker.notice.value?.id
         val raised = app.tracker.hear(
             hears = hears,
-            mine = RadioBookmarks.mineKeys(app.config.watchlist),
+            mine = RadioBookmarks.knownKeys(app.config.watchlist),
             lat = fix?.first,
             lon = fix?.second,
             now = now,
@@ -422,7 +422,7 @@ class ScanService : LifecycleService() {
         val placesOn = settings.trackerPlaces && settings.placeWatch && settings.tagLocation
         val raised = app.tracker.hear(
             hears = emptyList(),
-            mine = RadioBookmarks.mineKeys(app.config.watchlist),
+            mine = RadioBookmarks.knownKeys(app.config.watchlist),
             lat = null,
             lon = null,
             now = System.currentTimeMillis(),
@@ -561,7 +561,7 @@ class ScanService : LifecycleService() {
                     holdRemoteId = { device ->
                         app.droneNear.holdsBookmark(
                             device,
-                            RadioBookmarks.mineKeys(app.config.watchlist),
+                            RadioBookmarks.knownKeys(app.config.watchlist),
                             nowMs,
                             settings.droneNearM,
                         )

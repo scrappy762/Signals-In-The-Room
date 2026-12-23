@@ -228,7 +228,7 @@ class SitrApp : Application() {
         val outcome = droneNear.pass(
             devices = devices.devices.value,
             names = names,
-            mineKeys = RadioBookmarks.mineKeys(config.watchlist),
+            mineKeys = RadioBookmarks.knownKeys(config.watchlist),
             now = now,
             distanceM = settings.droneNearM,
             phone = gpsAccFix(now),
@@ -1001,7 +1001,7 @@ class SitrApp : Application() {
             CoTravel.Ctx.None
         }
         val classById = config.fleets.associate { it.id to it.kind }
-        val mineKeys = RadioBookmarks.mineKeys(config.watchlist)
+        val mineKeys = RadioBookmarks.knownKeys(config.watchlist)
         val placeKeys = if (config.filter.seenAtPlaces && config.settings.placeWatch) {
             places.multiPlaceKeys(System.currentTimeMillis(), mineKeys)
         } else {
