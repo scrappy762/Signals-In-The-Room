@@ -80,6 +80,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 what == "networks" -> json(x, app.networks())
                 what == "state" -> json(x, app.state())
                 what == "mics" -> json(x, app.mics())
+                what == "locate" -> json(x, app.located())
                 what == "sound" -> json(x, app.sound())
                 what.startsWith("drawing/") -> send(x, 200, "image/svg+xml", app.drawing(what.removePrefix("drawing/")).toByteArray())
                 what.startsWith("history/") -> json(x, app.history(what.removePrefix("history/")))
@@ -122,6 +123,8 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             "listenstop" -> app.stopListening()
             "track" -> app.track(b["hz"]?.jsonPrimitive?.intOrNull, flag("wide"))
             "soundclear" -> app.clearSound(flag("outside"))
+            "locate" -> app.locate(text("receiver"), text("hz").toLong(), text("reach").toLongOrNull() ?: 1L, flag("live"))
+            "locatestop" -> app.stopLocating()
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
             "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }

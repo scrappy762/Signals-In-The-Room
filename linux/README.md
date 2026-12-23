@@ -50,6 +50,17 @@ Linux asks for your password when a capture starts, because monitor mode needs i
 
 **The laptop has no Wi-Fi internet while a Wi-Fi capture runs.** The connection comes back when you stop.
 
+### Locate a radio signal
+
+With an RTL-SDR or HackRF, **Spectrum** can walk you to a transmitter.
+
+1. Click a signal on the chart, or **Locate** in the list or on **To check**. A scan in progress pauses.
+2. Walk the way the number rises. It is dB over the receiver's noise, and the clicks get faster as it rises.
+3. Click another peak on the live view to switch to it. **Stop locating** lets the scan carry on.
+
+One receiver hears strength, not direction. [More about locating](../README.md#locate-a-signal). The HackRF restarts for
+each gain change, so its reading pauses for a moment when you get much closer.
+
 ### Listen for ultrasound
 
 **Ultrasound** uses the microphone to find sounds too high to hear, from 17 kHz up. It works beside a capture or alone.

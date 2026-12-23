@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
@@ -27,6 +29,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
@@ -65,6 +69,10 @@ fun SpectrumScreen(
     /** Name of the sweep these results are saved with, or null with no sweep. */
     savedWith: String? = null,
     saveFailed: Boolean = false,
+    beep: Boolean = true,
+    onBeep: (Boolean) -> Unit = {},
+    /** One click, sooner after the last the stronger the signal is. */
+    onTick: () -> Unit = {},
 ) {
     LaunchedEffect(receiver) { sdr.setReceiver(receiver) }
     val ui by sdr.ui.collectAsStateWithLifecycle()
@@ -75,10 +83,17 @@ fun SpectrumScreen(
         uri?.let(sdr::writeCsv)
     }
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val located by sdr.located.collectAsStateWithLifecycle()
+    val list = rememberLazyListState()
+    LaunchedEffect(ui.locating) { if (ui.locating) list.animateScrollToItem(1) }
+    LocateClicks(sdr, beep && ui.locating, onTick)
+    // Nobody is watching once the screen is left, so the scan gets its receiver back.
+    DisposableEffect(sdr) { onDispose { sdr.stopLocating() } }
     var presetMenu by remember { mutableStateOf(false) }
 
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 14.dp),
+        state = list,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item {
@@ -108,6 +123,7 @@ fun SpectrumScreen(
                 }
             }
         }
+        if (ui.locating) item { LocateCard(located, wide, beep, onBeep, sdr::follow, sdr::stopLocating) }
         item {
             ExposedDropdownMenuBox(expanded = presetMenu, onExpandedChange = { presetMenu = it }) {
                 SitrDropdownField(label = "Sweep", value = ui.preset.label, expanded = presetMenu)
@@ -140,7 +156,15 @@ fun SpectrumScreen(
             }
         }
         item {
-            SpectrumPlot(ui)
+            SpectrumPlot(ui, onPick = sdr::locateAt)
+            if (ui.spectrum.isNotEmpty()) {
+                Text(
+                    "Tap a signal on the chart, or Locate in the list, to walk it down by its strength.",
+                    Modifier.padding(top = 6.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = muted,
+                )
+            }
             if (ui.sweeping) {
                 LinearProgressIndicator(
                     progress = { ui.progress },
@@ -189,7 +213,7 @@ fun SpectrumScreen(
             }
         }
         val ranked = ui.detections.map { it to SdrSweep.classify(it, if (wide) null else SdrSweep.CRYSTAL_HZ) }.sortedByDescending { it.second.score }
-        items(ranked, key = { it.first.hz }) { (d, v) -> DetectionRow(d, v) }
+        items(ranked, key = { it.first.hz }) { (d, v) -> DetectionRow(d, v, onLocate = { sdr.locate(d) }.takeIf { ui.connected }) }
         item {
             Text(
                 "A listed channel or high-threat band is a lead to confirm, not an identification. " +
@@ -215,13 +239,19 @@ private fun savedLine(sweep: String?, failed: Boolean, lastHeard: Long): String 
 }
 
 @Composable
-internal fun SpectrumPlot(ui: com.redonecollective.sitr.ui.SdrUi, height: Dp = 160.dp) {
+internal fun SpectrumPlot(ui: com.redonecollective.sitr.ui.SdrUi, height: Dp = 160.dp, onPick: ((hz: Long, reachHz: Long) -> Unit)? = null) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(8.dp)) {
         Column(Modifier.padding(8.dp)) {
             Box(Modifier.fillMaxWidth().height(height)) {
                 val values = ui.spectrum
-                Canvas(Modifier.fillMaxSize()) {
+                val tap = if (onPick == null) Modifier else Modifier.pointerInput(ui.spanLowHz, ui.spanHighHz, onPick) {
+                    detectTapGestures { at ->
+                        val span = ui.spanHighHz - ui.spanLowHz
+                        if (span > 0) onPick(ui.spanLowHz + (at.x.toDouble() / size.width * span).toLong(), (20.dp.toPx().toDouble() / size.width * span).toLong())
+                    }
+                }
+                Canvas(Modifier.fillMaxSize().then(tap)) {
                     if (values.isEmpty()) return@Canvas
                     val shown = values.filter { it > -119f }
                     if (shown.isEmpty()) return@Canvas
@@ -271,7 +301,7 @@ internal fun SpectrumPlot(ui: com.redonecollective.sitr.ui.SdrUi, height: Dp = 1
 }
 
 @Composable
-private fun DetectionRow(d: SdrSweep.Detection, v: SdrSweep.Verdict) {
+private fun DetectionRow(d: SdrSweep.Detection, v: SdrSweep.Verdict, onLocate: (() -> Unit)?) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val tone = when {
         v.spur -> muted
@@ -301,6 +331,7 @@ private fun DetectionRow(d: SdrSweep.Detection, v: SdrSweep.Verdict) {
                 val notes = v.notes()
                 if (notes.isNotBlank()) Text(notes, style = MaterialTheme.typography.bodySmall)
             }
+            if (onLocate != null) OutlinedButton(onClick = onLocate, modifier = Modifier.padding(start = 8.dp)) { Text("Locate") }
         }
     }
 }

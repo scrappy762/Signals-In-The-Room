@@ -618,7 +618,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             vm.setScanControlsExpanded(false)
         }
     }
-    val keepAwake = state.settings.keepScreenOn || route == "hunt"
+    val keepAwake = state.settings.keepScreenOn || route == "hunt" || route == "sdr"
     DisposableEffect(keepAwake) {
         val window = (view.context as? android.app.Activity)?.window
         if (keepAwake) {
@@ -1014,6 +1014,9 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                     savedWith = (listOfNotNull(state.sit.open) + state.sit.closed)
                         .firstOrNull { it.id == savedSdr.sitId }?.name,
                     saveFailed = savedSdr.saveFailed,
+                    beep = state.settings.huntBeep,
+                    onBeep = { on -> vm.updateSettings { it.copy(huntBeep = on) } },
+                    onTick = { vm.huntTick(true, state.settings.huntVibrate) },
                 )
             }
             composable("ultrasound") {

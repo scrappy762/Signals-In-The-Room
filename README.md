@@ -94,6 +94,7 @@ It is one layer of an inspection, not the whole inspection.
    range, measures power with an FFT, finds peaks above the noise floor and keeps those heard in two or
    more scans. Each signal is ranked against the [TSCM frequency plan](#the-tscm-frequency-plan): band
    threat, listed bug channels, camera and clock harmonics, modern bug bands, and common innocent sources.
+   Tap a signal to [locate it](#locate-a-signal).
 5. **Reporting.** The report combines the phone's findings with an RF section per external receiver
    used, then the disclaimer. Raw data exports carry everything for later analysis.
 
@@ -440,6 +441,21 @@ If the receiver is not found, the Spectrum screen lists what the tablet sees on 
 - **"No USB devices at all"** means a cable, adapter or OTG problem.
 - **"HackRF-family device … not in receiver mode"** means switch the PortaPack to HackRF mode.
 
+### Locate a signal
+1. Scan first, then tap a signal on the chart, or **Locate** beside it in the list. The scan pauses and the receiver
+   stays on that signal.
+2. Walk the way the number rises. It is the strength in dB over the receiver's noise, with a graph of the last minute.
+   The beep gets faster as the signal gets stronger.
+3. The live view shows about 2 MHz around the signal (6 or 14 MHz with a HackRF). Tap another peak to switch to it.
+4. Tap **Stop locating** and the scan carries on.
+
+- **One receiver hears strength, not direction.** To find the side a signal comes from, turn slowly with the antenna close
+  to your body: the number drops when you stand between the two. A directional antenna works better.
+- Close to a strong transmitter the app turns the receiver's gain down and allows for it, so the number keeps rising.
+  When even the lowest gain is too much, it says so. Take the antenna off or search by hand.
+- Walls and metal reflect radio, so expect jumps of several dB. Trust the trend over a few steps, not one reading.
+- Signals that hop or send rarely are hard to follow this way.
+
 ### Scan settings
 - **Sweep presets:** full range, hottest bug segments only (fastest), or 36 MHz – 1.5 GHz.
 - **Gain:** automatic or manual.
@@ -619,7 +635,7 @@ Every report begins with this paragraph, followed by the limits above in report 
 ```
 app/src/main/java/com/redonecollective/sitr/
   domain/            Models, signatures, cell watch, reports, TscmFrequencyPlan, disclaimer
-  domain/sdr/        FFT, sweep planning, peak finding, ranking, RF report model
+  domain/sdr/        FFT, sweep planning, peak finding, ranking, locating a signal, RF report model
   domain/sound/      Ultrasound check, shared with the Linux app
   data/              Stores, PDF writer, offline maps (MBTiles), SDR drivers
                      (RtlTcpClient, HackRfUsb), camera-list import

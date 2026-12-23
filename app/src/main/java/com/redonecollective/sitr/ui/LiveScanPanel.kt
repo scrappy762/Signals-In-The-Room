@@ -106,6 +106,7 @@ fun RfCapturePanel(
                                 Locale.US, "Scan %d · %.1f MHz · %d signals",
                                 ui.sweeps + 1, ui.currentHz / 1e6, ui.detections.size,
                             )
+                            ui.locating -> "Locating a signal. The scan waits."
                             ui.connecting -> "Connecting…"
                             ui.connected -> "Ready · ${ui.detections.size} signals"
                             else -> "Receiver not connected"

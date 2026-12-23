@@ -1,10 +1,14 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.data.SdrSource
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.net.NetworkCheck
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import java.io.ByteArrayOutputStream
+import kotlin.math.PI
+import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.random.Random
 
 /** Builds Wi-Fi and Bluetooth records byte for byte as the radio helper sends them. Used by the demo and the tests. */
@@ -173,6 +177,71 @@ class Demo(private val survey: () -> Survey) : RadioFeed {
                     ),
                 ),
             )
+        }
+    }
+}
+
+/**
+ * A made-up receiver. It answers to tuning and gain like a real one, so locating in the demo goes through the real
+ * path. [walk] is how much nearer the room's transmitters are at a given second, in dB.
+ */
+class DemoReceiver(private val realTime: Boolean = true, private val walk: (Double) -> Double = { 14 * kotlin.math.sin(2 * PI * it / 40) }) : SdrSource {
+    private class Tx(val hz: Long, val db: Double, val room: Boolean, val swing: Double, val burst: Boolean = false)
+
+    override val name = "Demo receiver"
+    override val connected = true
+    private val on = listOf(
+        Tx(97_100_000L, -52.0, false, 60_000.0), Tx(97_900_000L, -66.0, false, 60_000.0), Tx(162_550_000L, -72.0, false, 4_000.0), Tx(460_225_000L, -74.0, false, 4_000.0),
+        Tx(751_000_000L, -66.0, false, 40_000.0), Tx(881_500_000L, -64.0, false, 40_000.0), Tx(418_000_000L, -63.0, true, 5_000.0), Tx(433_920_000L, -58.0, true, 5_000.0),
+        Tx(434_420_000L, -70.0, true, 1_000.0, burst = true),
+    )
+    private val noise = FloatArray(1 shl 16).also { a -> java.util.Random(5).let { r -> for (i in a.indices) a[i] = r.nextGaussian().toFloat() } }
+    private val phase = DoubleArray(on.size)
+    private var rate = 2_400_000
+    private var center = 100_000_000L
+    private var gain = 0.0
+    private var at = 0L
+    private var seconds = 0.0
+    private var due = 0L
+
+    override fun setSampleRate(rate: Int) { this.rate = rate }
+    override fun setFrequency(hz: Long) { center = hz }
+    override fun setGain(auto: Boolean, tenthDb: Int) { gain = tenthDb / 10.0 }
+    override fun skip(bytes: Int, scratch: ByteArray) { seconds += bytes / 2.0 / rate }
+    override fun close() {}
+
+    override fun readFully(buf: ByteArray, len: Int) {
+        val n = len / 2
+        val re = FloatArray(n)
+        val im = FloatArray(n)
+        // What the receiver adds itself, before and after its amplifier.
+        val hiss = (10.0.pow((gain - 85) / 20) + 0.004).toFloat()
+        val from = (at * 7919 % noise.size).toInt()
+        for (i in 0 until n) {
+            re[i] = noise[(from + i) and 0xFFFF] * hiss + 0.01f
+            im[i] = noise[(from + i * 3 + 9_001) and 0xFFFF] * hiss + 0.01f
+        }
+        on.forEachIndexed { k, t ->
+            if (kotlin.math.abs(t.hz - center) > rate / 2) return@forEachIndexed
+            if (t.burst && (seconds * 10).toInt() % 7 != 0) return@forEachIndexed
+            val amp = 10.0.pow((t.db + gain + if (t.room) walk(seconds) else 0.0) / 20)
+            for (i in 0 until n) {
+                val voice = kotlin.math.sin(2 * PI * 700 * (seconds + i.toDouble() / rate))
+                phase[k] = (phase[k] + (t.hz - center + t.swing * voice) / rate) % 1.0
+                re[i] += (amp * kotlin.math.cos(2 * PI * phase[k])).toFloat()
+                im[i] += (amp * kotlin.math.sin(2 * PI * phase[k])).toFloat()
+            }
+        }
+        for (i in 0 until n) {
+            buf[2 * i] = (127.5f + 127.5f * re[i]).roundToInt().coerceIn(0, 255).toByte()
+            buf[2 * i + 1] = (127.5f + 127.5f * im[i]).roundToInt().coerceIn(0, 255).toByte()
+        }
+        at++
+        seconds += n.toDouble() / rate
+        if (realTime) {
+            val now = System.nanoTime()
+            due = maxOf(due, now - 200_000_000L) + n * 1_000_000_000L / rate
+            if (due > now) Thread.sleep((due - now) / 1_000_000)
         }
     }
 }

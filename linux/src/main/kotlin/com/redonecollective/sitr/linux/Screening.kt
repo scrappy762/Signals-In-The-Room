@@ -20,6 +20,8 @@ data class Lead(
     val priority: Priority,
     /** Devices behind this lead, for drawing them in red. */
     val macs: Set<String> = emptySet(),
+    /** Strongest frequency behind an RF lead, for locating it. */
+    val rfHz: Long = 0,
 )
 
 /** Picks out what deserves a closer look. A lead is a reason to check, never an identification. */
@@ -180,6 +182,7 @@ object Screening {
                 signal = String.format(Locale.US, "%.0f dB over noise", best.first.snrDb),
                 why = best.second.notes().replaceFirstChar { it.uppercase() } + "." + versus,
                 priority = if (high) Priority.HIGH else Priority.MEDIUM,
+                rfHz = best.first.hz,
             )
         }
     }

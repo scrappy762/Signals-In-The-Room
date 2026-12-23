@@ -1,10 +1,12 @@
 package com.redonecollective.sitr.linux
 
 import com.redonecollective.sitr.domain.ReceiverSource
+import com.redonecollective.sitr.domain.sdr.Locate
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import com.redonecollective.sitr.domain.sound.SoundResults
 import com.redonecollective.sitr.domain.sound.SoundVersus
+import com.redonecollective.sitr.domain.sound.Ultrasound
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -32,8 +34,8 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     @Volatile private var captureIface = ""
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
     @Volatile private var capturing = false
-    /** A capture, a network scan or the microphone is on. */
-    val busy: Boolean get() = capturing || lan.state.running || ear.state.running
+    /** A capture, a network scan, the microphone or a signal being located is on. */
+    val busy: Boolean get() = capturing || lan.state.running || ear.state.running || sdr.locating.running
     private var saved: Job? = null
     @Volatile var reportStatus = ""
         private set
@@ -114,6 +116,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
         if (lan.state.running) throw Refused("Wait for the network scan to finish, or stop it.")
         ear.stop()
         ear.track(null, false)
+        sdr.stop()
     }
 
     /** The microphones to choose from. The demo needs none. */
@@ -162,9 +165,43 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
         v.track?.let { t ->
             putJsonObject("track") {
                 put("hz", t.hz); put("over", t.overDb); put("best", t.best)
-                put("svg", Charts.soundHistory(t.history))
+                put("svg", Charts.levelHistory(t.history, Ultrasound.HISTORY, "Level of the followed sound over the last minute"))
             }
         }
+    }
+
+    /**
+     * Stays on the signal at or near [hz] and reads its strength. [reachHz] is how far off a click may be. With [live]
+     * the click was on the close-up view of the signal already being located.
+     */
+    @Synchronized
+    fun locate(receiver: String, hz: Long, reachHz: Long, live: Boolean) {
+        val s = current()
+        val r = ReceiverSource.valueOf(receiver)
+        if (live) {
+            val v = sdr.view ?: throw Refused("The receiver is not listening. Pick the signal again.")
+            sdr.follow(Locate.near(hz.coerceIn(v.lowHz, v.highHz), v.highHz - v.lowHz))
+            return
+        }
+        val got = s.job().sdr.of(r)
+        val bin = if (r == ReceiverSource.SDR_1M_6G) HACKRF_BIN_HZ.toDouble() else SdrSweep.RTL.binHz
+        val column = (got.highHz - got.lowHz) / got.spectrum.size.coerceAtLeast(1)
+        sdr.locate(r, Locate.pick(got.raw + got.baseline.orEmpty(), hz, reachHz, column, bin), s.job().demo)
+    }
+
+    @Synchronized
+    fun stopLocating() = sdr.stopLocating()
+
+    /** The live reading, asked for several times a second while the spectrum page is open. */
+    fun located(): JsonObject = buildJsonObject {
+        val on = sdr.locating
+        val v = sdr.view
+        put("running", on.running); put("message", on.message); put("receiver", on.receiver.name)
+        if (v == null) return@buildJsonObject
+        val verdict = SdrSweep.classify(SdrSweep.Detection(v.hz, 0f, 0f, 0, 0, 1, v.widthHz), SdrResults.cfgFor(on.receiver).spurHz)
+        put("mhz", v.mhz); put("found", v.found); put("notes", verdict.notes()); put("over", v.overDb); put("full", Locate.FULL_DB); put("best", v.best); put("trend", v.trend.name); put("say", v.trend.label); put("overloaded", v.overloaded)
+        put("tick", JsonPrimitive(v.tickMs)); put("hint", Locate.HINT)
+        put("svg", Charts.locate(v)); put("history", Charts.levelHistory(v.history, Locate.HISTORY, "Level of the signal over the last minute", top = Locate.FULL_DB))
     }
 
     @Synchronized
@@ -236,7 +273,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     fun stop() {
         if (!capturing) return
         feed.stop()
-        sdr.stop()
+        sdr.stopScan()
         finish()
     }
 
@@ -268,6 +305,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     fun shutdown() {
         lan.stop()
         runCatching { ear.stop() }
+        runCatching { sdr.stop() }
         runCatching { stop() }
         runCatching { synchronized(this) { save() } }
     }
@@ -320,7 +358,8 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                 put("locked", radio.locked); put("wifiQuiet", radio.wifiQuietSec); put("btQuiet", radio.btQuietSec); put("message", radio.message)
                 putJsonArray("freqs") { radio.freqs.forEach { add(it) } }
             }
-            putJsonObject("sdr") { put("running", scan.running); put("progress", scan.progress); put("sweeps", scan.sweeps); put("message", scan.message) }
+            putJsonObject("sdr") { put("running", scan.running); put("progress", scan.progress); put("sweeps", scan.sweeps); put("paused", scan.paused); put("message", scan.message) }
+            putJsonObject("locate") { put("running", sdr.locating.running); put("message", sdr.locating.message) }
             val net = lan.state
             putJsonObject("lan") { put("running", net.running); put("progress", net.progress); put("phase", net.phase); put("message", net.message) }
             putJsonArray("scans") {
@@ -339,7 +378,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
             putJsonArray("leads") {
                 for (l in leads) addJsonObject {
                     val m = job.marks[l.key] ?: Mark()
-                    put("key", l.key); put("source", l.source); put("id", l.identifier); put("maker", l.vendor); put("signal", l.signal); put("why", l.why)
+                    put("key", l.key); put("rfHz", l.rfHz); put("source", l.source); put("id", l.identifier); put("maker", l.vendor); put("signal", l.signal); put("why", l.why)
                     put("priority", l.priority.name); put("resolution", m.resolution.name); put("note", m.note)
                 }
             }
@@ -382,7 +421,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                     val spur = SdrResults.cfgFor(r).spurHz
                     job.sdr.compared(r).map { it to SdrSweep.classify(it, spur) }.sortedByDescending { it.second.score }.take(150).forEach { (d, v) ->
                         addJsonObject {
-                            put("mhz", d.mhz); put("snr", d.snrDb.toInt()); put("hits", d.hits); put("band", SdrSweep.shortBand(v)); put("notes", v.notes())
+                            put("receiver", r.name); put("hz", d.hz); put("mhz", d.mhz); put("snr", d.snrDb.toInt()); put("hits", d.hits); put("band", SdrSweep.shortBand(v)); put("notes", v.notes())
                             put("versus", d.versus.name); put("check", SdrSweep.isPriority(v)); put("last", d.lastSeen)
                         }
                     }
