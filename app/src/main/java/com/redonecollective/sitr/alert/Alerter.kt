@@ -1078,6 +1078,8 @@ class Alerter(private val context: Context) {
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < 26) return
         runCatching { manager.deleteNotificationChannel("fieldwatch_watch_v2") }
+        // Renewal reminders from versions that had a subscription. Also clears one still showing.
+        runCatching { manager.deleteNotificationChannel("sitr_subscription") }
         if (manager.getNotificationChannel(CHANNEL) == null) {
             manager.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Watchlist", NotificationManager.IMPORTANCE_HIGH).apply {

@@ -1,5 +1,8 @@
 # Activation: website and server guide
 
+> **No longer used by the app.** SITR is free and current versions have no activation or check-in. This is
+> kept only for phones still running an older version, which lock the external receivers without a code.
+
 The app is free. A yearly subscription unlocks the **external receivers** (the two SDR ranges and the
 SITR RX-1). Phone scanning, Network Check, reports and saved data never need a subscription.
 

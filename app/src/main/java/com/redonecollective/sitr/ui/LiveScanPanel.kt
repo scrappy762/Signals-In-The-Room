@@ -85,7 +85,6 @@ fun rememberSdrConnect(sdr: SdrController, receiver: ReceiverSource): () -> Unit
 fun RfCapturePanel(
     sdr: SdrController,
     receiver: ReceiverSource,
-    locked: Boolean,
     onOpenSpectrum: () -> Unit,
 ) {
     LaunchedEffect(receiver) { sdr.setReceiver(receiver) }
@@ -103,7 +102,6 @@ fun RfCapturePanel(
                     Text("RF capture", style = MaterialTheme.typography.titleSmall)
                     Text(
                         when {
-                            locked -> "Needs an active subscription"
                             ui.sweeping -> String.format(
                                 Locale.US, "Scan %d · %.1f MHz · %d signals",
                                 ui.sweeps + 1, ui.currentHz / 1e6, ui.detections.size,
@@ -118,12 +116,10 @@ fun RfCapturePanel(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                if (!locked) {
-                    when {
-                        ui.sweeping -> OutlinedButton(onClick = sdr::stop) { Text("Stop RF") }
-                        ui.connected -> Button(onClick = sdr::start) { Text("Start RF") }
-                        else -> Button(onClick = connect, enabled = !ui.connecting) { Text("Connect") }
-                    }
+                when {
+                    ui.sweeping -> OutlinedButton(onClick = sdr::stop) { Text("Stop RF") }
+                    ui.connected -> Button(onClick = sdr::start) { Text("Start RF") }
+                    else -> Button(onClick = connect, enabled = !ui.connecting) { Text("Connect") }
                 }
                 IconButton(onClick = { open = !open }) {
                     Icon(
@@ -135,7 +131,7 @@ fun RfCapturePanel(
             ui.message?.let {
                 Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
             }
-            if (open && !locked && ui.spectrum.isNotEmpty()) {
+            if (open && ui.spectrum.isNotEmpty()) {
                 Column(
                     Modifier.fillMaxWidth().padding(end = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
