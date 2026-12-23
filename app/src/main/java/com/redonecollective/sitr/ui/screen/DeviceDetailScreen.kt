@@ -352,11 +352,12 @@ fun DeviceDetailScreen(
             var editingNotes by remember(device.key) { mutableStateOf(false) }
             val draftNotes = RadioBookmarks.clipNotes(notesDraft)
             val notesIsSaved = draftNotes == lastSavedNotes
-            if (canName || lastSavedNotes.isNotBlank()) {
+            RotationCard(device, vm)
+            if (canName || device.kind == RadioKind.BLE || lastSavedNotes.isNotBlank()) {
                 ObserverNotesCard(
                     notes = lastSavedNotes,
-                    canEdit = canName,
-                    editing = editingNotes && canName,
+                    canEdit = canName || device.kind == RadioKind.BLE,
+                    editing = editingNotes,
                     draft = notesDraft,
                     onToggleEdit = { editingNotes = !editingNotes },
                     onDraftChange = { notesDraft = it.take(RadioBookmarks.MAX_NOTES) },
@@ -364,7 +365,7 @@ fun DeviceDetailScreen(
                         vm.saveRadioNotes(device, notesDraft)
                         notesDraft = draftNotes
                         lastSavedNotes = draftNotes
-                        if (lastSaved.isBlank() && draftNotes.isNotBlank()) {
+                        if (canName && lastSaved.isBlank() && draftNotes.isNotBlank()) {
                             val suggest = RadioBookmarks.suggestLabel(
                                 device,
                                 device.fleetIds.map { vm.fleetName(it) },
@@ -412,7 +413,7 @@ fun DeviceDetailScreen(
                             Text(LanguageText.text("ui.mine.label"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
                                 "Leaves the live list until the app closes. This device changes its Bluetooth " +
-                                    "address, so it can come back as a new one.",
+                                    "address. In a Static Sweep, the new address shows as likely friendly.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1240,6 +1241,68 @@ private fun SignatureNotesCard(notes: List<Pair<String, String>>) {
             notes.forEach { (name, note) ->
                 Text(name, style = MaterialTheme.typography.titleMedium)
                 Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+        }
+    }
+}
+
+/** The address this device likely used before, or moved to, in the open Static Sweep. */
+@Composable
+private fun RotationCard(device: Sighting, vm: SitrViewModel) {
+    val state by vm.ui.collectAsStateWithLifecycle()
+    val demo = state.settings.demoMode
+    fun mac(key: String) = MacUtil.screenMac(key.substringAfter(':'), demo)
+    val from = state.sit.rotations.lastOrNull { it.toKey == device.key }
+    val to = state.sit.rotations.lastOrNull { it.fromKey == device.key && it.likely }
+    if (from == null && to == null) return
+    val friendly = vm.likelyFriendlyFrom(device.key)
+    val note = vm.earlierNote(device.key)
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text(
+                if (from != null && !from.likely && to == null) "Address change not matched" else "Likely the same device",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            from?.let {
+                Text(
+                    if (it.likely) "Before: ${mac(it.fromKey)} · ${it.confidence.label} confidence"
+                    else "Could be ${mac(it.fromKey)}, but other devices fit about as well.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    it.why() + ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            to?.let {
+                Text(
+                    "Now: ${mac(it.toKey)} · ${it.confidence.label} confidence",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    it.why() + ".",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            friendly?.let {
+                Text(
+                    "Likely friendly: you marked ${mac(it)}. It stays on the live list until you mark this address too.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            note?.let { (key, text) ->
+                Text("Note from ${mac(key)}: $text", style = MaterialTheme.typography.bodySmall)
             }
         }
     }

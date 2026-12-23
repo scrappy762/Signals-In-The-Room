@@ -100,6 +100,8 @@ import com.redonecollective.sitr.domain.LogRadio
 import com.redonecollective.sitr.domain.RadioBookmarks
 import com.redonecollective.sitr.domain.SpokenNames
 import com.redonecollective.sitr.domain.RadioKind
+import com.redonecollective.sitr.domain.RotationLink
+import com.redonecollective.sitr.domain.Rotations
 import com.redonecollective.sitr.domain.Rssi
 import com.redonecollective.sitr.domain.RssiSample
 import com.redonecollective.sitr.domain.Sighting
@@ -139,6 +141,7 @@ import com.redonecollective.sitr.domain.WatchTarget
 import com.redonecollective.sitr.domain.DebriefWindow
 import com.redonecollective.sitr.domain.ShareFailure
 import com.redonecollective.sitr.domain.Sit
+import com.redonecollective.sitr.domain.SitDebrief
 import com.redonecollective.sitr.domain.SitDiff
 import com.redonecollective.sitr.domain.SitDiffPrompt
 import com.redonecollective.sitr.domain.SitPathPlot
@@ -2421,6 +2424,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSit(name: String) {
+        val stationary = _mode.value == OperatingMode.STATIC
         // A sweep with the radios off would record nothing. Start them, and leave out what the
         // stopped scan heard: it may be from another room.
         val restarted = scanHold.value != null
@@ -2429,7 +2433,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         sdr.newSession()
         net.newSession()
         viewModelScope.launch {
-            app.startNamedSit(name, heardSince)
+            app.startNamedSit(name, heardSince, stationary)
             publishSitNotice()
         }
     }
@@ -3202,15 +3206,42 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
      * A changing Bluetooth address gets a mark for this session only.
      */
     fun setFriendly(device: Sighting, on: Boolean) {
-        if (!on) app.sessionFriendly.update { it - device.key }
+        if (!on) {
+            app.sessionFriendly.update { it - device.key }
+            app.sits.setFriendly(device.key, false)
+        }
         if (RadioBookmarks.canSetCustomName(device) || (!on && isMine(device.key))) {
             setRadioMine(device, on)
             return
         }
         if (!on) return
         app.sessionFriendly.update { it + device.key }
+        app.sits.setFriendly(device.key, true)
         setFriendlyHidden(true)
     }
+
+    /** The earlier address this device likely used in the open sweep. Low when others fit as well. */
+    fun rotationInto(deviceKey: String): RotationLink? =
+        app.sits.ui.value.rotations.lastOrNull { it.toKey == deviceKey }
+
+    /**
+     * An earlier address of this device that was marked friendly. The new address keeps showing and
+     * alerting until the operator confirms it: a wrong match must not hide a real device.
+     */
+    fun likelyFriendlyFrom(deviceKey: String): String? =
+        if (isFriendly(deviceKey)) null
+        else Rotations.friendlyFrom(app.sits.ui.value.rotations, deviceKey, ::isFriendly)
+
+    /** A note left on an earlier address of this device, with that address. */
+    fun earlierNote(deviceKey: String): Pair<String, String>? =
+        Rotations.noteFrom(app.sits.ui.value.rotations, deviceKey, ::watchObserverNoteFor)
+
+    /** Saved marks plus the ones kept with a sweep, for its reports and exports. */
+    private fun sweepMineKeys(source: SitDebrief?): Set<String> =
+        RadioBookmarks.mineKeys(app.config.watchlist) + (source?.friendly ?: app.sessionFriendly.value)
+
+    private fun sweepNotes(source: SitDebrief?): Map<String, String> =
+        (source?.notes ?: app.sessionNotes.value) + RadioBookmarks.notes(app.config.watchlist)
 
     fun setFriendlyHidden(hidden: Boolean) = updateFilter { it.copy(hideMine = hidden) }
 
@@ -3449,8 +3480,18 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun watchObserverNoteFor(deviceKey: String): String? =
         app.config.watchlist.firstOrNull { it.deviceKey == deviceKey }?.observerNotes?.trim()?.takeIf { it.isNotEmpty() }
+            ?: app.sessionNotes.value[deviceKey]
 
+    /** A changing Bluetooth address keeps its note with the open sweep, not on the watchlist. */
     fun saveRadioNotes(device: Sighting, notes: String) {
+        if (!RadioBookmarks.canSetCustomName(device) &&
+            app.config.watchlist.none { it.deviceKey == device.key }
+        ) {
+            val note = RadioBookmarks.clipNotes(notes)
+            app.sessionNotes.update { if (note.isEmpty()) it - device.key else it + (device.key to note) }
+            app.sits.setNote(device.key, note)
+            return
+        }
         viewModelScope.launch {
             val suggest = RadioBookmarks.suggestLabel(device, device.fleetIds.map { fleetName(it) })
             app.config.update { cfg ->
@@ -4779,10 +4820,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 places = places,
                 window = window,
                 customNames = RadioBookmarks.labels(app.config.watchlist),
-                observerNotes = RadioBookmarks.notes(app.config.watchlist),
+                observerNotes = sweepNotes(source),
                 bookmarkedKeys = RadioBookmarks.alertDeviceKeys(app.config.watchlist),
                 watchedFleetIds = RadioBookmarks.watchedFleetIds(app.config.watchlist),
-                mineKeys = RadioBookmarks.mineKeys(app.config.watchlist),
+                mineKeys = sweepMineKeys(source),
                 floods = source?.floods ?: app.floodBursts(),
                 gnss = source?.gnss ?: app.gnss.marks(),
                 placeRecords = if (settings.placeWatch) app.places.snapshot() else emptyList(),
@@ -4794,6 +4835,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 battery = source?.battery.orEmpty(),
                 droneNear = source?.droneNear ?: app.droneNearMarks(),
                 quiet = source?.quiet ?: emptyList(),
+                rotations = source?.rotations.orEmpty(),
             ).withDemoMacs(
                 devices.map { it.mac } + trustedLines.map { it.bssid },
                 settings.demoMode,
@@ -4916,9 +4958,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                         places = places,
                         window = window,
                         customNames = RadioBookmarks.labels(app.config.watchlist),
-                        observerNotes = RadioBookmarks.notes(app.config.watchlist),
+                        observerNotes = sweepNotes(source),
                         bookmarkedKeys = RadioBookmarks.alertDeviceKeys(app.config.watchlist),
-                        mineKeys = RadioBookmarks.mineKeys(app.config.watchlist),
+                        mineKeys = sweepMineKeys(source),
                         floods = source?.floods ?: app.floodBursts(),
                         gnss = source?.gnss ?: app.gnss.marks(),
                         placeRecords = if (settings.placeWatch) app.places.snapshot() else emptyList(),
@@ -4930,6 +4972,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                         battery = source?.battery.orEmpty(),
                         droneNear = source?.droneNear ?: app.droneNearMarks(),
                         quiet = source?.quiet ?: emptyList(),
+                        rotations = source?.rotations.orEmpty(),
                     )
                     val masked = MacUtil.redactPrivateText(
                         raw,
@@ -5220,8 +5263,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val win = sitExportWindow()
         val radios = _sitExportRadios.value
         val custom = RadioBookmarks.labels(app.config.watchlist)
-        val notes = RadioBookmarks.notes(app.config.watchlist)
-        val mine = RadioBookmarks.mineKeys(app.config.watchlist)
+        val source = app.sits.debriefSource()
+        val notes = sweepNotes(source)
+        val mine = sweepMineKeys(source)
         val fleets = app.config.fleets
         val extra = win.devices.filter { it.attentionNotes(fleets).isNotEmpty() }.map { it.key }.toSet()
         val rows = SitExport.rows(win.devices, radios)
