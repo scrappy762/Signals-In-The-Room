@@ -44,6 +44,8 @@ const setup = { card: "", lan: false, phase: "ROOM", wifi: true, bt: true, sdr: 
 // ---------- projects and loose sweeps ----------
 
 let project = null, proj = null, projTab = "sweeps", pair = null, compared = null, sharing = null;
+/** What is typed for a new sweep. The page is drawn again when a report is ready, and must not lose it. */
+let draft = "";
 
 async function showHome() {
   home = await call("jobs");
@@ -88,7 +90,7 @@ async function showHome() {
     ] : []),
   ].filter(Boolean));
 }
-function openProject(id) { project = id; projTab = "sweeps"; pair = compared = proj = sharing = null; $("main").scrollTop = 0; return showHome().catch((e) => toast(e.message)); }
+function openProject(id) { project = id; projTab = "sweeps"; pair = compared = proj = sharing = null; draft = ""; $("main").scrollTop = 0; return showHome().catch((e) => toast(e.message)); }
 function makeSweep(id, title, demo) { return act("new", { title, demo, project: id }).then(() => (view = "leads")); }
 /** A second press on the same button is the go-ahead. */
 function sure(button, ask, then) {
@@ -98,7 +100,7 @@ function sure(button, ask, then) {
   button.className = "stop";
 }
 function mover(sweep, from) {
-  return el("select", { style: "width:auto;max-width:110px", "aria-label": "Move to a project", onchange: (e) => act("projectmove", { sweep, project: e.target.value === "none" ? "" : e.target.value }).then(showHome) },
+  return el("select", { style: "width:auto;max-width:100px", "aria-label": "Move to a project", onchange: (e) => act("projectmove", { sweep, project: e.target.value === "none" ? "" : e.target.value }).then(showHome) },
     el("option", { value: "", selected: true }, from ? "Move to…" : "Add to project…"), home.projects.filter((p) => p.id !== from).map((p) => el("option", { value: p.id }, p.name)), from ? el("option", { value: "none" }, "Out of the project") : null);
 }
 
@@ -157,7 +159,7 @@ async function showProject() {
 const PROJECT_TABS = [["sweeps", "Sweeps"], ["leads", "To check"], ["time", "Over time"], ["compare", "Compare two"]];
 function drawProject() {
   const p = proj, again = () => showProject().catch((e) => toast(e.message));
-  const title = el("input", { type: "text", placeholder: "Room or visit", maxLength: 120, "aria-label": "New sweep" });
+  const title = el("input", { type: "text", placeholder: "Room or visit", maxLength: 120, "aria-label": "New sweep", value: draft, oninput: (e) => (draft = e.target.value) });
   const bad = p.leads.some((l) => l.resolution === "THREAT"), todo = p.leads.filter((l) => ["OPEN", "NOT_FOUND"].includes(l.resolution) && l.priority !== "LOW").length;
   $("main").replaceChildren(...[
     el("h1", {}, p.name),
@@ -174,17 +176,17 @@ function drawProject() {
 }
 function projectSweeps(p, title, again) {
   return [
-    el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); makeSweep(p.id, title.value || new Date().toLocaleDateString(), p.demo); } },
+    el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); makeSweep(p.id, title.value || new Date().toLocaleDateString(), p.demo); draft = ""; } },
       el("label", { class: "field" }, "New sweep", el("div", { class: "row" }, el("div", { style: "flex:1;min-width:220px" }, title), el("button", { class: "go" }, "Start sweep")))),
     p.sweeps.length ? el("p", { class: "sub" }, "Give sweeps of the same place the same name under Place. Then SITR shows what changed there from visit to visit.") : null,
     p.sweeps.length ? el("table", {}, el("thead", {}, el("tr", {}, ["Sweep", "Place", "Date", "Taken with", "Heard", "Flagged", ""].map((h) => el("th", { style: "cursor:default" }, h)))), el("tbody", {}, p.sweeps.map((s) => el("tr", { onclick: () => act("open", { id: s.id }) },
       el("td", { style: "overflow-wrap:break-word;min-width:110px" }, el("button", { class: "plain", style: "color:var(--ink);white-space:normal;text-align:left;overflow-wrap:break-word" }, s.title)),
-      el("td", { onclick: (e) => e.stopPropagation(), style: "min-width:150px" }, s.outside ? el("span", { class: "dimt" }, "Outside reference") : el("input", { type: "text", value: s.room, placeholder: s.guess || "Not named", maxLength: 60, "aria-label": "Place of " + s.title, onchange: (e) => act("projectroom", { project: p.id, sweep: s.id, room: e.target.value }).then(again) })),
+      el("td", { onclick: (e) => e.stopPropagation(), style: "min-width:120px" }, s.outside ? el("span", { class: "dimt" }, "Outside reference") : el("input", { type: "text", value: s.room, placeholder: s.guess || "Not named", maxLength: 60, "aria-label": "Place of " + s.title, onchange: (e) => act("projectroom", { project: p.id, sweep: s.id, room: e.target.value }).then(again) })),
       el("td", { class: "num" }, new Date(s.start).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), el("div", { class: "dimt" }, s.captured ? `${s.minutes} min` : "Not captured yet")),
       el("td", { style: "overflow-wrap:break-word" }, s.source, s.operator ? el("div", { class: "dimt" }, s.operator) : null),
       el("td", { class: "dimt num" }, el("div", {}, `${s.wifi} Wi-Fi`), el("div", {}, `${s.ble} Bluetooth`), s.rf ? el("div", {}, `${s.rf} RF`) : null),
       el("td", { class: "num" }, s.flagged || ""),
-      el("td", {}, el("div", { class: "row", style: "flex-wrap:nowrap", onclick: (e) => e.stopPropagation() }, p.demo ? null : el("button", { onclick: () => { sharing = { project: p.id, sweeps: [s.id], name: s.title }; drawProject(); $("main").scrollTop = 0; } }, "Share"), mover(s.id, p.id), el("button", { onclick: (e) => sure(e.target, "Delete for good?", () => act("delete", { id: s.id }).then(showHome)) }, "Delete"))))))) : el("p", { class: "empty" }, "No sweeps yet. Start one, or import one from a phone or another operator."),
+      el("td", {}, el("div", { class: "row", style: "flex-wrap:nowrap;gap:6px", onclick: (e) => e.stopPropagation() }, p.demo ? null : el("button", { onclick: () => { sharing = { project: p.id, sweeps: [s.id], name: s.title }; drawProject(); $("main").scrollTop = 0; } }, "Share"), mover(s.id, p.id), el("button", { onclick: (e) => sure(e.target, "Delete for good?", () => act("delete", { id: s.id }).then(showHome)) }, "Delete"))))))) : el("p", { class: "empty" }, "No sweeps yet. Start one, or import one from a phone or another operator."),
     el("h2", {}, "Project"),
     el("div", { class: "row" },
       el("input", { type: "text", value: p.name, maxLength: 80, style: "max-width:320px", "aria-label": "Project name", onchange: (e) => act("projectname", { project: p.id, name: e.target.value }).then(showHome) }),
