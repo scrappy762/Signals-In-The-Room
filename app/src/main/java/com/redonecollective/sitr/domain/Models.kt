@@ -875,6 +875,8 @@ data class WatchTarget(
     val observerNotes: String = "",
     /** This radio is the operator's. Missing JSON = off. Alert is left as last set. */
     val mine: Boolean = false,
+    /** Someone else's device that the operator checked and cleared. Never set together with [mine]. Missing JSON = off. */
+    val friendly: Boolean = false,
     /**
      * Stops beep, voice, notification, and vibrate for this radio.
      * Missing JSON = off. Does not mark the radio as the operator's.

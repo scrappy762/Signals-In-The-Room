@@ -690,6 +690,47 @@ class SitTest {
     }
 
     @Test
+    fun markedFriendlyPrintsTheStandardLineAndKeepsTheNotesSection() {
+        val now = 120_000L
+        val path = listOf(
+            GpsSample(0L, 28.0, -81.0, -50),
+            GpsSample(60_000L, 28.0012, -81.0, -50),
+            GpsSample(now, 28.0018, -81.0, -50),
+        )
+        val dult = listOf(
+            Fleet(id = "fleet-dult", name = "DULT tracker", kind = SignatureClass.FINDER, attentionNote = "A separated tag."),
+        )
+        val tag = radio(
+            "BLE:11:22:33:44:55:66",
+            fleetIds = setOf("fleet-dult"),
+            firstSeen = 0L,
+            lastSeen = now,
+            rssi = -50,
+            randomized = false,
+        ).copy(gpsTrail = path)
+        val doc = DebriefReport.document(
+            devices = listOf(tag),
+            fleets = dult,
+            settings = AppSettings(tagLocation = true),
+            operatorPath = path,
+            now = now,
+            window = DebriefWindow(0L, now, "walk"),
+            customNames = mapOf(tag.key to "desk tag"),
+            observerNotes = mapOf(tag.key to "ask Sam"),
+            friendlyKeys = setOf(tag.key),
+        )
+        assertFalse(doc.trackingAlert)
+        assertTrue(doc.sections.none { it.title == "Marked mine" })
+        val body = doc.sections.single { it.title == "Marked friendly" }.body
+        assertTrue(body.contains(FriendlyCopy.LINE + " With you the whole sweep."))
+        assertFalse(body.contains("ask Sam"))
+        assertTrue(doc.sections.single { it.title == "Observer notes" }.body.contains("ask Sam"))
+        assertTrue(doc.sections.single { it.title == "Executive summary" }.body.contains("1 marked friendly"))
+        assertTrue(doc.extraAttention.single().friendly)
+        assertEquals(listOf(FriendlyDevice("desk tag", RadioKind.BLE, listOf("DULT tracker"))), doc.friendly)
+    }
+
+    @Test
     fun markedMineAloneClearsTheTrackingBanner() {
         val now = 120_000L
         val path = listOf(

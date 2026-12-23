@@ -1155,6 +1155,7 @@ object SitPathPlot {
          */
         alertsOnly: Boolean = false,
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
     ): PlotRadios {
         val points = ArrayList<Dot>()
         devices
@@ -1174,6 +1175,7 @@ object SitPathPlot {
                     bookmarked,
                     observerNotes[d.key].orEmpty(),
                     d.key in mineKeys,
+                    d.key in friendlyKeys,
                 )
                 val fleet = d.fleetIds.firstNotNullOfOrNull { id ->
                     fleets.firstOrNull { it.id == id && id in watchedFleetIds }

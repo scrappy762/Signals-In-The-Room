@@ -558,7 +558,7 @@ class Alerter(private val context: Context) {
         val liveKeys = onAir.map { it.key }.toSet()
         announced.removeAll { token -> token.substringAfter('\t') !in liveKeys }
         val fleetNames = fleets.associateBy { it.id }
-        val mineKeys = RadioBookmarks.mineKeys(watchlist)
+        val mineKeys = RadioBookmarks.knownKeys(watchlist)
         val muteKeys = RadioBookmarks.muteKeys(watchlist)
         var beepFired = false
         var voicePhrase: String? = null
@@ -1252,7 +1252,7 @@ class Alerter(private val context: Context) {
 }
 
 /**
- * Mine or mute skips beep, voice, flash, vibrate, and the shade card for that device key.
+ * Mine, friendly, or mute skips beep, voice, flash, vibrate, and the shade card for that device key.
  * A fleet watch still matches every other radio. Mute does not mark the radio as yours.
  * Alert on the row is left as set.
  */

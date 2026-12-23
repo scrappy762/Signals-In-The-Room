@@ -51,7 +51,7 @@ class SitExportTest {
         assertTrue(wifiLine, wifiLine.contains("Flock Safety Cameras; Ring"))
         val bleLine = data.first { it.contains("Tag") }
         assertTrue(bleLine.endsWith(",false"))
-        assertTrue(SitExport.CSV_HEADER.endsWith(",mine"))
+        assertTrue(SitExport.CSV_HEADER.endsWith(",mine,friendly"))
         val marked = SitExport.csv(
             listOf(wifi),
             LogExportRadios.BOTH,
@@ -61,7 +61,12 @@ class SitExportTest {
             fleets,
             mineKeys = setOf(wifi.key),
         )
-        assertTrue(marked.lines().first { it.contains("CafeWiFi") }.endsWith(",true"))
+        assertTrue(marked.lines().first { it.contains("CafeWiFi") }.endsWith(",true,false"))
+        val friendly = SitExport.csv(
+            listOf(wifi), LogExportRadios.BOTH, emptyMap(), emptyMap(), extra, fleets,
+            friendlyKeys = setOf(wifi.key),
+        )
+        assertTrue(friendly.lines().first { it.contains("CafeWiFi") }.endsWith(",false,true"))
     }
 
     @Test

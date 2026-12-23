@@ -1454,6 +1454,15 @@ private fun OperatorSummaryCard(vm: SitrViewModel, exporting: Boolean) {
             } else {
                 current.reasons.forEach { Text("\u2022 ${it.plain}", style = MaterialTheme.typography.bodyMedium) }
             }
+            if (current.friendly.isNotEmpty()) {
+                Text("Devices marked friendly", style = MaterialTheme.typography.labelLarge)
+                current.friendly.forEach { Text("\u2022 $it", style = MaterialTheme.typography.bodyMedium) }
+                Text(
+                    com.redonecollective.sitr.domain.FriendlyCopy.CLIENT_NOTE,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = scheme.onSurfaceVariant,
+                )
+            }
             Text(
                 "What we recommend: ${current.clientNextStep}",
                 style = MaterialTheme.typography.bodyMedium,
