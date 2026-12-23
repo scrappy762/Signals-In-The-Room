@@ -1721,7 +1721,8 @@ fun DeviceRow(
                     val attention = vm.hasAttention(device)
                     val observed = vm.hasObserverNote(device)
                     val mine = vm.isFriendly(device.key)
-                    if (attention || observed || named || alerted || mine || device.liveDecode.isNotEmpty() ||
+                    val rotated = rotationChipText(device, vm)
+                    if (attention || observed || named || alerted || mine || rotated != null || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         FleetNameChips(
@@ -1730,6 +1731,7 @@ fun DeviceRow(
                             alerted = alerted,
                             observed = observed,
                             mine = mine,
+                            rotated = rotated,
                         )
                     }
                     if (showSub) {
@@ -1803,6 +1805,27 @@ fun DeviceRow(
     }
 }
 
+/** Short text for a radio that likely changed address during this Static Sweep. */
+private fun rotationChipText(device: Sighting, vm: SitrViewModel): String? {
+    val link = vm.rotationInto(device.key)?.takeIf { it.likely } ?: return null
+    val what = if (vm.likelyFriendlyFrom(device.key) != null) "Likely friendly" else "Changed address"
+    return "$what · ${link.confidence.label}"
+}
+
+@Composable
+private fun RotationChip(text: String) {
+    val ink = MaterialTheme.colorScheme.primary
+    Surface(shape = RoundedCornerShape(99.dp), color = ink.copy(alpha = 0.14f)) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 6.dp),
+            maxLines = 1,
+            style = compactLine(10.sp, 11.sp, FontWeight.SemiBold),
+            color = ink,
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FleetNameChips(
@@ -1813,10 +1836,11 @@ private fun FleetNameChips(
     alerted: Boolean = false,
     observed: Boolean = false,
     mine: Boolean = false,
+    rotated: String? = null,
 ) {
     val nearChips by vm.droneNearChips.collectAsStateWithLifecycle()
     val near = device.payloadUasId?.trim()?.takeIf { it.isNotEmpty() }?.let { nearChips[it] }
-    if (near == null && !attention && !observed && !alerted && !mine &&
+    if (near == null && !attention && !observed && !alerted && !mine && rotated == null &&
         !(showNames && device.fleetIds.isNotEmpty()) &&
         device.liveDecode.isEmpty() && device.payloadAircraft.isNullOrBlank()
     ) {
@@ -1850,6 +1874,7 @@ private fun FleetNameChips(
                 )
             }
         }
+        if (rotated != null) RotationChip(rotated)
         if (mine) {
             val ink = MaterialTheme.colorScheme.onSurface
             Surface(
@@ -2149,7 +2174,8 @@ private fun TimelineView(
                     val showNames = showFleet && device.fleetIds.isNotEmpty()
                     val alerted = device.key in alertedKeys
                     val mine = vm.isFriendly(device.key)
-                    if (attention || observed || showNames || alerted || mine || device.liveDecode.isNotEmpty() ||
+                    val rotated = rotationChipText(device, vm)
+                    if (attention || observed || showNames || alerted || mine || rotated != null || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         Spacer(Modifier.height(3.dp))
@@ -2159,6 +2185,7 @@ private fun TimelineView(
                             alerted = alerted,
                             observed = observed,
                             mine = mine,
+                            rotated = rotated,
                         )
                     }
                     Spacer(Modifier.height(6.dp))

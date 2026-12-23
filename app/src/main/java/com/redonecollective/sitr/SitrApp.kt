@@ -868,6 +868,9 @@ class SitrApp : Application() {
                 config.settings.loggingEnabled,
             )
             sits.load()
+            val (friendly, notes) = sits.openMarks()
+            sessionFriendly.value += friendly
+            sessionNotes.value += notes
             places.load()
             aircraft.load()
             trusted.load()
@@ -981,6 +984,9 @@ class SitrApp : Application() {
      */
     val sessionFriendly = kotlinx.coroutines.flow.MutableStateFlow<Set<String>>(emptySet())
 
+    /** Notes on the same radios, kept the same way. An open sweep saves both. */
+    val sessionNotes = kotlinx.coroutines.flow.MutableStateFlow<Map<String, String>>(emptyMap())
+
     fun wouldShowOnLive(device: Sighting): Boolean {
         if (device.gone) return false
         if (device.key in sessionFriendly.value) return false
@@ -1027,9 +1033,14 @@ class SitrApp : Application() {
     }
 
     /** Same start the Reports button uses. False when a sit is already open. */
-    suspend fun startNamedSit(name: String, heardSince: Long = 0L): Boolean {
+    suspend fun startNamedSit(name: String, heardSince: Long = 0L, stationary: Boolean = false): Boolean {
         val heard = devices.devices.value.filter { !it.gone && it.lastSeen >= heardSince }
-        return sits.start(name, heard, config.fleets, config.watchlist) != null
+        return sits.start(
+            name, heard, config.fleets, config.watchlist,
+            stationary = stationary,
+            friendly = sessionFriendly.value,
+            notes = sessionNotes.value,
+        ) != null
     }
 
     /** Same end the Reports button uses, including a drone-near span that is still open. */

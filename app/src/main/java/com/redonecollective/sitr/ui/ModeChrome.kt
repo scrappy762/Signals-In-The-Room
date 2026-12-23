@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import com.redonecollective.sitr.ui.component.SitrDropdownField
 import com.redonecollective.sitr.domain.ReceiverSource
@@ -36,12 +38,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.redonecollective.sitr.domain.MacUtil
 import com.redonecollective.sitr.domain.OperatingMode
+import com.redonecollective.sitr.domain.Rotations
 import com.redonecollective.sitr.domain.SitSummary
 import com.redonecollective.sitr.ui.theme.BrandBlue
 
@@ -180,6 +185,7 @@ fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
                 }
                 open != null -> {
                     BarLine("Room sweep recording · ${open.name}")
+                    if (open.stationary) RotationLine(state)
                     Button(onClick = vm::endSit, modifier = Modifier.fillMaxWidth()) { Text("Stop room sweep") }
                 }
                 room != null && baseline != null -> {
@@ -214,6 +220,66 @@ fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
             }
         }
     }
+}
+
+/** How many changed Bluetooth addresses this sweep has matched, and the list behind it. */
+@Composable
+private fun RotationLine(state: SitrUi) {
+    var showing by remember { mutableStateOf(false) }
+    val links = state.sit.rotations
+    if (links.isEmpty()) {
+        BarLine("Leave the phone still for about 45 minutes to match Bluetooth devices that change address.")
+        return
+    }
+    val chains = Rotations.chains(links)
+    val unclear = links.count { !it.likely }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "${chains.size} device${if (chains.size == 1) "" else "s"} matched after an address change",
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = { showing = true }) { Text("View") }
+    }
+    if (!showing) return
+    val names = state.devices.associate { it.key to it.name }
+    fun mac(key: String) = MacUtil.screenMac(key.substringAfter(':'), state.settings.demoMode)
+    AlertDialog(
+        onDismissRequest = { showing = false },
+        confirmButton = { TextButton(onClick = { showing = false }) { Text("Close") } },
+        title = { Text("Changed Bluetooth addresses") },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    "Likely matches, not proof. Every address stays on the list as its own device.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                chains.asReversed().forEach { chain ->
+                    val keys = listOf(chain.first().fromKey) + chain.map { it.toKey }
+                    Column {
+                        keys.firstNotNullOfOrNull { k -> names[k]?.takeIf { it.isNotBlank() } }?.let {
+                            Text(it, style = MaterialTheme.typography.labelLarge)
+                        }
+                        Text(keys.joinToString(" → ") { mac(it) }, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            "${Rotations.weakest(chain).label} confidence. ${chain.last().why()}.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                if (unclear > 0) {
+                    Text(
+                        "$unclear more could not be matched, because several devices fit about as well.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable

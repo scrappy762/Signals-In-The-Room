@@ -76,6 +76,8 @@ data class SitSummary(
     val endAt: Long? = null,
     val radioCount: Int = 0,
     val extraAttentionCount: Int = 0,
+    /** Started from Static Sweep. The phone stays put, so changing Bluetooth addresses are matched. */
+    val stationary: Boolean = false,
 ) {
     val open: Boolean get() = endAt == null
 
@@ -301,6 +303,11 @@ data class SitFile(
     val droneNear: List<DroneNearMark> = emptyList(),
     /** Quiet cues that fired during this sit. Empty on a file saved before this list. */
     val quiet: List<QuietMark> = emptyList(),
+    /** Likely address changes. Only a Static Sweep looks for them. */
+    val rotations: List<RotationLink> = emptyList(),
+    /** Friendly marks and notes on addresses that change. They belong to this sit, not to the watchlist. */
+    val friendly: Set<String> = emptySet(),
+    val notes: Map<String, String> = emptyMap(),
 )
 
 data class SitUi(
@@ -312,6 +319,8 @@ data class SitUi(
     val selectedId: String? = null,
     val compareId: String? = null,
     val notice: String? = null,
+    /** Likely address changes in the open sit. */
+    val rotations: List<RotationLink> = emptyList(),
 )
 
 /** Open sit, for the live map. Radios are already limited to watchlist alerts heard since [startAt]. */
@@ -342,6 +351,9 @@ data class SitDebrief(
     val battery: List<BatteryMark> = emptyList(),
     val droneNear: List<DroneNearMark> = emptyList(),
     val quiet: List<QuietMark> = emptyList(),
+    val rotations: List<RotationLink> = emptyList(),
+    val friendly: Set<String> = emptySet(),
+    val notes: Map<String, String> = emptyMap(),
 )
 
 /** Path tail still to fold, and the cameras already frozen on that sit. */
@@ -372,6 +384,9 @@ class SitSession(
     battery: List<BatteryMark> = emptyList(),
     droneNear: List<DroneNearMark> = emptyList(),
     quiet: List<QuietMark> = emptyList(),
+    rotations: List<RotationLink> = emptyList(),
+    friendly: Set<String> = emptySet(),
+    notes: Map<String, String> = emptyMap(),
 ) {
     var summary: SitSummary = summary
         private set
@@ -394,6 +409,11 @@ class SitSession(
     private val battery = ArrayList<BatteryMark>(battery.size + 4).apply { addAll(battery) }
     private val droneNear = ArrayList<DroneNearMark>(droneNear.size + 4).apply { addAll(droneNear) }
     private val quiet = ArrayList<QuietMark>(quiet.size + 4).apply { addAll(quiet) }
+    private val savedRotations = rotations
+    private val rotation = if (summary.stationary && summary.open) RotationTracker(rotations, radios.map { it.key }) else null
+    private val friendly = LinkedHashSet(friendly)
+    private val notes = LinkedHashMap(notes)
+    val rotations: List<RotationLink> get() = rotation?.links ?: savedRotations
     var dirty: Boolean = false
         private set
     private var pathSnap: List<GpsSample> = emptyList()
@@ -526,7 +546,26 @@ class SitSession(
             battery = battery.toList(),
             droneNear = droneNear.toList(),
             quiet = quiet.toList(),
+            rotations = rotations,
+            friendly = friendly.filterTo(LinkedHashSet()) { it in radios },
+            notes = notes.filterKeys { it in radios },
         )
+    }
+
+    fun setFriendly(key: String, on: Boolean) {
+        if (if (on) friendly.add(key) else friendly.remove(key)) dirty = true
+    }
+
+    fun setNote(key: String, note: String) {
+        val text = note.trim()
+        if (text == notes[key].orEmpty()) return
+        if (text.isEmpty()) notes.remove(key) else notes[key] = text
+        dirty = true
+    }
+
+    /** Checks whether a new address took over from one that went silent. Static Sweep only. */
+    fun matchRotations(now: Long) {
+        if (rotation?.match(now) == true) dirty = true
     }
 
     /** The part of the path whose cameras are not frozen yet. Null when there is no path. */
@@ -710,6 +749,7 @@ class SitSession(
     }
 
     fun end(now: Long, fleets: List<Fleet>): SitFile {
+        matchRotations(now)
         summary = summary.copy(endAt = now)
         dirty = true
         return snapshot(fleets)
@@ -723,6 +763,7 @@ class SitSession(
         tight: Boolean = false,
     ): Boolean {
         if (!open) return false
+        rotation?.hear(device)
         val existing = radios[device.key]
         if (existing != null) {
             val merged = merge(existing, device, fleets)
@@ -901,9 +942,10 @@ class SitSession(
             watchDeviceKeys: Set<String>,
             watchedFleetIds: Set<String>,
             id: String = Sit.newId(),
+            stationary: Boolean = false,
         ): SitSession {
             val session = SitSession(
-                SitSummary(id = id, name = Sit.resolveName(name, now), startAt = now),
+                SitSummary(id = id, name = Sit.resolveName(name, now), startAt = now, stationary = stationary),
             )
             session.seedHeard(heard, fleets, watchDeviceKeys, watchedFleetIds)
             session.dirty = true

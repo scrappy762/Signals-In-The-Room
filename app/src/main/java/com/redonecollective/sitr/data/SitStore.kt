@@ -96,6 +96,7 @@ class SitStore(
                 SitSession(
                     it.summary, it.radios, it.operatorPath, it.floods, it.gnss, it.cells,
                     it.pathCameras, it.cameraKept, it.swarms, it.battery, it.droneNear, it.quiet,
+                    it.rotations, it.friendly, it.notes,
                 )
             }
             closed = closedAcc.sortedByDescending { it.startAt }
@@ -123,8 +124,24 @@ class SitStore(
             for (device in seen) {
                 session.ingest(device, fleets, watchKeys, watchedFleets, tight = tight)
             }
+            session.matchRotations(System.currentTimeMillis())
             publishLocked()
         }
+    }
+
+    /** Marks on addresses that change. They are kept with the open sit. */
+    fun setFriendly(key: String, on: Boolean) {
+        synchronized(lock) { open?.setFriendly(key, on) }
+    }
+
+    fun setNote(key: String, note: String) {
+        synchronized(lock) { open?.setNote(key, note) }
+    }
+
+    /** Marks saved with the open sit, for a start after the app was closed mid-sweep. */
+    fun openMarks(): Pair<Set<String>, Map<String, String>> = synchronized(lock) {
+        val file = open?.snapshot() ?: return@synchronized emptySet<String>() to emptyMap<String, String>()
+        file.friendly to file.notes
     }
 
     fun noteFloods(incoming: List<FloodBurst>) {
@@ -188,6 +205,9 @@ class SitStore(
         fleets: List<Fleet>,
         watchlist: List<WatchTarget>,
         now: Long = System.currentTimeMillis(),
+        stationary: Boolean = false,
+        friendly: Set<String> = emptySet(),
+        notes: Map<String, String> = emptyMap(),
     ): SitSummary? {
         mutex.withLock {
             if (synchronized(lock) { open } != null) return null
@@ -200,7 +220,10 @@ class SitStore(
                 fleets = fleets,
                 watchDeviceKeys = watchKeys,
                 watchedFleetIds = watchedFleets,
+                stationary = stationary,
             )
+            friendly.forEach { session.setFriendly(it, true) }
+            notes.forEach { (key, note) -> session.setNote(key, note) }
             synchronized(lock) {
                 open = session
                 selectedId = null
@@ -364,6 +387,9 @@ class SitStore(
                     battery = snap.battery,
                     droneNear = snap.droneNear,
                     quiet = snap.quiet,
+                    rotations = snap.rotations,
+                    friendly = snap.friendly,
+                    notes = snap.notes,
                 )
             }
         }
@@ -384,6 +410,9 @@ class SitStore(
             battery = file.battery,
             droneNear = file.droneNear,
             quiet = file.quiet,
+            rotations = file.rotations,
+            friendly = file.friendly,
+            notes = file.notes,
         )
     }
 
@@ -500,6 +529,7 @@ class SitStore(
             selectedId = selectedId,
             compareId = compareId,
             notice = notice,
+            rotations = session?.rotations.orEmpty(),
         )
     }
 
