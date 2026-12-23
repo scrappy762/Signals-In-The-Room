@@ -33,11 +33,12 @@ function toast(msg) {
 }
 const act = (path, body) => call(path, body || {}).then((r) => { refresh(); return r; }).catch((e) => toast(e.message));
 
-const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["report", "Job and report"]];
+const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["report", "Job and report"]];
 const RESOLUTIONS = { OPEN: "Not yet resolved", CLEARED: "Found: not malicious", EXPECTED: "Known, expected here", NOT_FOUND: "Could not locate", THREAT: "Found: suspected device" };
 let view = "leads", state = null, home = null, tab = "clusters", wifiTab = "aps", picked = null, drawn = "";
 const sorts = {};
-const setup = { phase: "ROOM", wifi: true, bt: true, sdr: "", preset: "FULL" };
+let nets = { adapters: [], networks: [] }, permitted = false;
+const setup = { card: "", lan: false, phase: "ROOM", wifi: true, bt: true, sdr: "", preset: "FULL" };
 
 // ---------- jobs ----------
 
@@ -81,13 +82,13 @@ function sureDelete(button, job) {
 
 function side() {
   const open = state.leads.filter((l) => l.resolution === "OPEN" && l.priority !== "LOW").length;
-  const count = { leads: open, wifi: state.aps.length + state.clients.length, bluetooth: state.ble.length, spectrum: state.rf.length };
+  const count = { leads: open, wifi: state.aps.length + state.clients.length, bluetooth: state.ble.length, spectrum: state.rf.length, network: state.scans.reduce((n, s) => n + s.hosts.length, 0) };
   $("nav").replaceChildren(...VIEWS.map(([id, name]) => el("button", { class: view === id ? "on" : "", "aria-current": view === id ? "page" : "false", onclick: () => { view = id; drawn = ""; $("detail").hidden = true; picked = null; $("main").scrollTop = 0; render(true); } },
     name, count[id] ? el("span", { class: "n" + (id === "leads" ? " warn" : "") }, count[id]) : null)));
 }
 let captureShape = "";
 function capturePanel() {
-  const shape = state.capturing ? "live" : "setup" + JSON.stringify(setup);
+  const shape = state.capturing ? "live" : "setup" + JSON.stringify([setup, nets, permitted, state.lan.running]);
   if (shape !== captureShape || !state.capturing && !$("capture").firstChild) {
     captureShape = shape;
     $("capture").replaceChildren(...(state.capturing ? livePanel() : setupPanel()));
@@ -102,19 +103,25 @@ function setupPanel() {
   if (hw.rtl || demo) receivers.push(["SDR_24M_1_7G", "RTL-SDR, 24 MHz to 1.7 GHz"]);
   if (hw.hackrf && !demo) receivers.push(["SDR_1M_6G", "HackRF, 1 MHz to 6 GHz"]);
   const pick = (k, opts) => el("select", { onchange: (e) => set(k, e.target.value) }, opts.map(([v, t]) => el("option", { value: v, selected: setup[k] === v }, t)));
-  const wifi = demo ? "demo0" : hw.wifi[0];
+  const cards = nets.adapters;
+  // An adapter that is not on a network is the one to spare for listening.
+  const card = cards.find((c) => c.name === setup.card) || cards.find((c) => !c.network) || cards[0];
+  const wifi = card && card.name;
+  const site = nets.networks.find((n) => n.iface !== (setup.wifi ? wifi : ""));
   const bt = demo ? 0 : hw.bt[0];
   return [
     el("div", { class: "seg", role: "group", "aria-label": "Where are you?" },
       el("button", { class: setup.phase === "BASELINE" ? "on" : "", onclick: () => set("phase", "BASELINE") }, "Outside"),
       el("button", { class: setup.phase === "ROOM" ? "on" : "", onclick: () => set("phase", "ROOM") }, "In the room")),
     setup.phase === "ROOM" ? el("label", { class: "field" }, "Room", el("input", { type: "text", id: "zone", value: old, maxLength: 60, placeholder: "Living room" })) : el("p", { class: "meter", style: "margin:0" }, "Capture outside first. Signals heard there are compared with the room."),
-    el("label", { class: "check" }, el("input", { type: "checkbox", checked: setup.wifi && !!wifi, disabled: !wifi, onchange: (e) => (setup.wifi = e.target.checked) }), "Wi-Fi monitor mode"),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: setup.wifi && !!wifi, disabled: !wifi, onchange: (e) => set("wifi", e.target.checked) }), "Wi-Fi monitor mode"),
+    cards.length > 1 && setup.wifi ? el("label", { class: "field" }, "Listen with", el("select", { onchange: (e) => set("card", e.target.value) }, cards.map((c) => el("option", { value: c.name, selected: c === card }, c.name + (c.network ? `, on ${c.network}` : ", not connected"))))) : null,
     el("label", { class: "check" }, el("input", { type: "checkbox", checked: setup.bt && bt !== undefined, disabled: bt === undefined, onchange: (e) => (setup.bt = e.target.checked) }), "Bluetooth"),
+    site ? el("label", { class: "check", title: "This sends packets on the network. Only with the client's permission." }, el("input", { type: "checkbox", checked: setup.lan && permitted, onchange: (e) => { permitted = permitted || e.target.checked; set("lan", e.target.checked); } }), el("span", {}, `Also scan ${site.label}`, el("small", { class: "dimt", style: "display:block" }, "Sends packets. Needs the client's permission."))) : null,
     el("label", { class: "field" }, "Spectrum receiver", pick("sdr", receivers)),
     setup.sdr && !demo ? el("label", { class: "field" }, "Range", pick("preset", [["FULL", "Everything it can hear"], ["HOTTEST", "Bands most used by bugs"], ["AUDIO", "36 MHz to 1.5 GHz"]])) : null,
-    el("button", { class: "go", onclick: () => act("start", { phase: setup.phase, zone: $("zone") ? $("zone").value : "", wifi: setup.wifi && wifi ? wifi : "", bt: setup.bt && bt !== undefined ? bt : null, sdr: setup.sdr, preset: setup.preset }) }, "Start capture"),
-    demo ? null : el("p", { class: "meter", style: "margin:0" }, "Wi-Fi internet is off while monitor mode runs. It comes back when you stop."),
+    el("button", { class: "go", onclick: () => act("start", { phase: setup.phase, zone: $("zone") ? $("zone").value : "", wifi: setup.wifi && wifi ? wifi : "", bt: setup.bt && bt !== undefined ? bt : null, sdr: setup.sdr, preset: setup.preset, lan: setup.lan && permitted && site ? site.iface : "" }) }, "Start capture"),
+    demo || !setup.wifi || (card && !card.network) ? null : el("p", { class: "meter", style: "margin:0" }, "Wi-Fi internet is off while monitor mode runs. It comes back when you stop."),
     state.radio.message || state.sdr.message ? el("p", { class: "warntext", id: "problem", style: "margin:0" }, state.radio.message, " ", state.sdr.message) : null,
   ].filter(Boolean);
 }
@@ -130,6 +137,7 @@ function updateLive() {
     r.wifi ? line("Wi-Fi channel ", el("b", {}, r.channel), r.locked ? " (held)" : "") : null,
     r.wifi && r.wifiQuiet > 20 ? el("div", { class: "warntext" }, `No Wi-Fi heard for ${r.wifiQuiet} s`) : null,
     r.bt ? line("Bluetooth ", el("b", {}, r.btQuiet > 20 ? `quiet for ${r.btQuiet} s` : "listening")) : null,
+    state.lan.running ? line("Network scan ", el("b", {}, `${Math.round(state.lan.progress * 100)}%`)) : null,
     s.running ? line("Spectrum ", el("b", {}, `${Math.round(s.progress * 100)}%`), `, ${s.sweeps} full scans`) : null,
   ].filter(Boolean));
   $("problem").textContent = [r.message, s.message].filter(Boolean).join(" ");
@@ -138,7 +146,7 @@ function updateLive() {
 // ---------- pages ----------
 
 function table(id, cols, rows, open) {
-  const s = sorts[id] || (sorts[id] = { by: cols.findIndex((c) => c.first), down: true });
+  const s = sorts[id] || (sorts[id] = { by: Math.max(0, cols.findIndex((c) => c.first)), down: cols.some((c) => c.first) });
   const val = (r) => { const v = cols[s.by].sort ? cols[s.by].sort(r) : cols[s.by].get(r); return v === null || v === undefined ? (typeof v === "number" ? 0 : -999) : v; };
   const sorted = [...rows].sort((a, b) => { const x = val(a), y = val(b); const c = typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y)); return s.down ? -c : c; });
   return el("table", {}, el("thead", {}, el("tr", {}, cols.map((c, i) => el("th", { "aria-sort": i === s.by ? (s.down ? "descending" : "ascending") : "none", onclick: () => { sorts[id] = { by: i, down: i === s.by ? !s.down : !!c.first }; render(true); } }, c.name + (i === s.by ? (s.down ? " ↓" : " ↑") : ""))))),
@@ -159,11 +167,11 @@ const pages = {
       ...state.leads.map((l) => {
         const note = el("input", { type: "text", placeholder: "What it was", value: l.note, maxLength: 500, "aria-label": "Note for " + l.id, onchange: (e) => act("mark", { key: l.key, resolution: sel.value, note: e.target.value }) });
         const sel = el("select", { "aria-label": "Result for " + l.id, onchange: (e) => act("mark", { key: l.key, resolution: e.target.value, note: note.value }) }, Object.entries(RESOLUTIONS).map(([v, t]) => el("option", { value: v, selected: v === l.resolution }, t)));
-        const mac = /^(?:AP|STA|BLE):((?:[0-9A-F]{2}:){5}[0-9A-F]{2})$/.exec(l.key);
+        const mac = /^(?:AP|STA|BLE|LAN):((?:[0-9A-F]{2}:){5}[0-9A-F]{2})$/.exec(l.key);
         return el("div", { class: "lead" + (["CLEARED", "EXPECTED"].includes(l.resolution) ? " done" : "") },
           el("div", {}, el("span", { class: "tag " + l.priority }, { HIGH: "High", MEDIUM: "Medium", LOW: "Low" }[l.priority]), el("div", { class: "dimt" }, l.source)),
-          el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.source === "RF" || l.signal === "n/a" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
-          el("div", { class: "act" }, sel, note, mac ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null));
+          el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.signal === "n/a" ? "" : l.source === "RF" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
+          el("div", { class: "act" }, sel, note, mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null));
       }),
     ];
   },
@@ -192,6 +200,26 @@ const pages = {
           { name: "Connected to", get: (r) => r.ssid, show: (r) => (r.bssid ? [r.ssid || "Hidden network", r.client ? [" ", el("span", { class: "tag client" }, "Client")] : ""].flat() : el("span", { class: "dimt" }, "Nothing")) },
           { name: "Looking for", get: (r) => r.asks.join(", ") }, { name: "Frames", cls: "num", get: (r) => r.frames }, strength, maxCol, outsideCol], state.clients, (r) => pick(r.mac)),
     ];
+  },
+  network() {
+    const l = state.lan, one = !state.job.demo && nets.adapters.length < 2;
+    return [
+      el("h1", {}, "Client network"),
+      el("p", { class: "sub" }, "Lists the devices on a network this laptop has joined and flags camera-like ones. It also shows which of them were heard on the air."),
+      el("div", { class: "card" },
+        el("label", { class: "check" }, el("input", { type: "checkbox", checked: permitted, onchange: (e) => { permitted = e.target.checked; render(true); } }), "I have permission to scan this network. The scan sends packets, but never logs in or reads traffic."),
+        l.running ? el("div", { class: "row", style: "margin-top:12px" }, el("b", {}, `${Math.round(l.progress * 100)}%`), l.phase, el("button", { onclick: () => act("scanstop") }, "Stop scan"))
+          : nets.networks.length ? el("div", { class: "row", style: "margin-top:12px" }, nets.networks.map((n) => el("button", { class: "go", disabled: !permitted, onclick: () => act("scan", { iface: n.iface }) }, `Scan ${n.label}`)), el("span", { class: "dimt" }, nets.networks.map((n) => n.ip).join(", ")))
+            : el("p", { class: "warntext", style: "margin:12px 0 0" }, state.capturing && one ? "The Wi-Fi adapter is busy capturing. Stop the capture, wait for the laptop to rejoin the client's Wi-Fi, then scan. With a second adapter you can do both at once." : "This laptop is not on a network. Join the client's Wi-Fi from the desktop, or plug in a cable."),
+        l.message ? el("p", { class: "warntext", style: "margin:12px 0 0" }, l.message) : null),
+      ...state.scans.flatMap((n, i) => [
+        el("div", { class: "row", style: "justify-content:space-between" }, el("h2", {}, n.network), el("span", { class: "dimt" }, `${n.ip}, scanned ${new Date(n.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })} `, el("button", { class: "plain", onclick: () => act("scandelete", { at: n.at }) }, "Remove"))),
+        table("lan" + i, [
+          { name: "Address", first: false, cls: "num", get: (r) => r.ip, sort: (r) => r.sort, show: (r) => [flag(r), r.ip] }, { name: "Hardware address", cls: "mac", get: (r) => r.mac }, { name: "Maker", get: (r) => r.maker },
+          { name: "Name", get: (r) => r.name || (r.gateway ? "Router" : "") }, { name: "Services", get: (r) => r.services }, { name: "On the air", get: (r) => (r.air ? "Yes" : "") }, { name: "Why flagged", get: (r) => r.why }], n.hosts.map((h) => ({ ...h, last: state.now }))),
+      ]),
+      state.scans.length ? [el("h2", {}, "Map"), el("div", { id: "drawing" })] : null,
+    ].flat();
   },
   bluetooth: () => [
     el("h1", {}, "Bluetooth"),
@@ -250,7 +278,7 @@ function render(force) {
 }
 let drawing = false;
 async function draw() {
-  const want = view === "clusters" ? tab : view === "spectrum" ? "spectrum" : "";
+  const want = view === "clusters" ? tab : ["spectrum", "network"].includes(view) ? view : "";
   if (!want || drawing) return;
   drawing = true;
   try {
@@ -290,18 +318,19 @@ function detail() {
 
 // ---------- loop ----------
 
-let busy = false, lost = 0;
+let busy = false, lost = 0, netAge = 0;
 async function refresh() {
   if (busy) return;
   busy = true;
   try {
     if (!home) home = await call("jobs");
     const next = await call("state");
+    if (next.open && netAge++ % 3 === 0) nets = await call("networks");
     lost = 0;
     if (!next.open) { if (state) { state = null; await showHome(); } return; }
     const first = !state || state.job.id !== next.job.id;
     state = next;
-    if (first) { captureShape = ""; drawn = ""; view = "leads"; }
+    if (first) { netAge = 0; permitted = false; setup.lan = false; captureShape = ""; drawn = ""; view = "leads"; }
     render(first);
   } catch (e) {
     if (++lost === 3) toast("SITR has stopped. Start it again from the applications menu.");

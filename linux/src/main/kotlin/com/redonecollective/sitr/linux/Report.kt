@@ -68,6 +68,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         val used = buildList {
             if (wifiSpans.isNotEmpty()) add("passive Wi-Fi in monitor mode")
             if (btSpans.isNotEmpty()) add("passive Bluetooth LE")
+            if (job.lan.isNotEmpty()) add("a scan of the client's network")
             sdrUsed.forEach { add("radio spectrum from ${SdrResults.rangeFor(it)}") }
         }
         if (used.isNotEmpty()) append("<p>The survey of ${esc(job.title)} on $day covered ${esc(list(used))}.")
@@ -75,7 +76,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         if (job.operator.isNotBlank()) append(" Operator: ${esc(job.operator)}.")
         append("</p>")
         val clients = job.stations.values.count { s -> s.bssid?.let { job.aps[it] }?.let(job::isClient) == true }
-        append("<p>The captures recorded ${n(job.aps.size, "access point")}, ${n(job.stations.size, "Wi-Fi client device")}" + (if (job.clientNetworks.isNotEmpty()) " ($clients connected to the client's networks)" else "") + ", ${n(job.ble.size, "Bluetooth LE address", "Bluetooth LE addresses")} and ${n(sdrUsed.sumOf { confirmed(it).size }, "radio signal")}.</p>")
+        append("<p>The captures recorded ${n(job.aps.size, "access point")}, ${n(job.stations.size, "Wi-Fi client device")}" + (if (job.clientNetworks.isNotEmpty()) " ($clients connected to the client's networks)" else "") + ", ${n(job.ble.size, "Bluetooth LE address", "Bluetooth LE addresses")} and ${n(sdrUsed.sumOf { confirmed(it).size }, "radio signal")}." + (if (job.lan.isEmpty()) "" else " The network scan found ${n(job.lan.sumOf { it.hosts.size }, "device")}.") + "</p>")
         val rows = Priority.entries.map { p -> val of = leads.filter { it.priority == p }; listOf(p.label, "${of.size}", "${of.count { mark(it).resolution.settled }}", "${of.count { it in open }}", "${of.count { it in threats }}") }
         table(listOf("Screening priority", "Flagged", "Resolved", "Still open", "Suspected device"), rows)
         append("<h3>1.1 Scope disclaimer</h3><p><b>This result applies only to the areas and methods actually covered. It is not a guarantee that the site is free of surveillance devices.</b></p><ul>")
@@ -92,6 +93,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         if (wifiSpans.isEmpty()) append("<li><b>No Wi-Fi capture</b> was taken.</li>")
         if (btSpans.isEmpty()) append("<li><b>No Bluetooth capture</b> was taken.</li>")
         if (sdrUsed.isEmpty()) append("<li><b>No radio spectrum scan</b> was taken. Transmitters other than Wi-Fi and Bluetooth would not be detected.</li>")
+        if (job.lan.isEmpty()) append("<li><b>The client's network was not scanned.</b> Wired devices on it were not checked.</li>")
         if (!outside) append("<li><b>No outside reference</b> was captured, so signals from inside and outside could not be compared.</li>")
         if (!job.scope.phonesOff) append("<li>Phones on site were not recorded as switched off. Phone signals can hide or resemble a cellular device.</li>")
         append("<li>Results reflect the capture times only. A device that was off or silent then is outside the scope of this survey.</li></ul>")
@@ -116,11 +118,12 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     private fun StringBuilder.wifi() {
-        append("<h2>3. Wi-Fi analysis</h2>")
-        if (wifiSpans.isEmpty()) {
-            append("<p>No Wi-Fi capture was taken.</p>")
-            return
-        }
+        append("<h2>3. Wi-Fi and network analysis</h2>")
+        if (wifiSpans.isEmpty()) append("<p>No Wi-Fi capture was taken.</p>") else air()
+        lan()
+    }
+
+    private fun StringBuilder.air() {
         append("<p><b>Method.</b> The Wi-Fi card was put in monitor mode. It listened without joining any network or transmitting, moving through the channels it supports. Message content was discarded before it reached the survey software. A device's maker comes from the IEEE address registry. Devices using a changing (randomized) address cannot be traced to a maker.</p>")
         append("<p>Captured: ${esc(spans(wifiSpans))}.</p>")
         append("<h3>3.1 Access points</h3><figure>${Charts.accessPoints(job, leadMacs)}<figcaption>Access points by strongest signal, dBm. ${LEGEND}</figcaption></figure>")
@@ -156,7 +159,40 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
                 naming.sortedBy { it.mac }.map { s -> listOf(s.mac, if (s.random) "Changing address" else s.vendor.orEmpty(), s.probes.keys.sorted().joinToString(), db(s.levels.max), "${s.probes.values.sum() + s.wildcards}") },
             )
         }
-        append("<h3>3.4 On-network scan</h3><p>Not performed. This survey did not join the client's network.</p>")
+    }
+
+    private fun StringBuilder.lan() {
+        append("<h3>3.4 On-network scan</h3>")
+        if (job.lan.isEmpty()) {
+            append("<p>Not performed. This survey did not join the client's network.</p>")
+            return
+        }
+        append("<p><b>Method.</b> The laptop joined the network and asked every address in its range to identify itself, using discovery requests and a short list of web, video and camera ports. Unlike the radio captures, this step sends packets. It did not log in to anything, guess passwords or read traffic. Devices on a separate network, or kept apart from guests, do not show up.</p>")
+        for (n in job.lan) {
+            val others = n.hosts.count { !it.gateway }
+            append("<p><b>${esc(n.network)}</b>${if (n.wifi) "" else " (by cable)"}, ${esc(n.ip)}/${n.prefix}, scanned at ${time(n.at)} in ${n.seconds} seconds: ${n(others, "device")} besides the router, ${n.hosts.count { it.camera }} camera-like.${if (n.prefix < 24) " This is a large network, and only the 254 addresses nearest the laptop were checked." else ""}</p>")
+            if (others > 0) append("<figure>${Charts.lanMap(n, leadMacs, n.network in job.clientNetworks)}<figcaption>Devices that answered on ${esc(n.network)}. Red \u2691 = flagged.</figcaption></figure>")
+            table(
+                listOf("Address", "Hardware address", "Maker", "Name", "Services", "Notes"),
+                n.hosts.sortedBy { (com.redonecollective.sitr.domain.net.NetworkCheck.ipToInt(it.ip) ?: 0).toLong() and 0xffffffffL }.map { h ->
+                    listOf(h.ip, h.mac, if (h.random) "Changing address" else h.vendor.orEmpty(), h.name, h.services, h.reasons.joinToString("; ").ifEmpty { if (h.gateway) "Router" else "" })
+                },
+            )
+        }
+        if (wifiSpans.isEmpty()) return
+        val r = Reconciled(job)
+        append("<h3>3.5 On the air compared with on the network</h3><p>Matched by hardware address.</p>")
+        fun who(mac: String, vendor: String?, random: Boolean) = "$mac " + if (random) "(changing address)" else "(${vendor ?: "unknown maker"})"
+        fun hosts(l: List<LanHost>) = l.map { who(it.mac, it.vendor, it.random) }
+        table(
+            listOf("Seen", "Count", "Devices"),
+            listOf(
+                listOf("On the air and on the network", "${r.both.size}", hosts(r.both).joinToString()),
+                listOf("On the network only: wired, behind a repeater, or quiet during the capture", "${r.wireOnly.size}", hosts(r.wireOnly).joinToString()),
+                listOf("Using the network by radio, but no answer to the scan", "${r.airOnly.size}", r.airOnly.map { who(it.mac, it.vendor, it.random) }.joinToString()),
+            ),
+        )
+        append("<p class=\"small\">The survey laptop itself (${esc(job.ownMacs.joinToString())}) is left out.</p>")
     }
 
     private fun confirmed(r: com.redonecollective.sitr.domain.ReceiverSource): List<SdrSweep.Detection> =
@@ -273,6 +309,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         if (!roomDone || !job.scope.wholeSite) append("<li>Sweep the remaining rooms and areas with the same methods.</li>")
         if (!outside) append("<li>Capture an outside reference, so signals from inside can be told from those outside.</li>")
         if (sdrUsed.isEmpty()) append("<li>Scan the radio spectrum for transmitters other than Wi-Fi and Bluetooth.</li>")
+        if (job.lan.isEmpty()) append("<li>Scan the client's network for cameras and unknown devices.</li>")
         if (!job.scope.nljd) append("<li>Survey priority rooms with an NLJD to find electronics that are off or not transmitting.</li>")
         if (!job.scope.physical || !job.scope.thermal) append("<li>Carry out a physical and thermal inspection of priority rooms.</li>")
         if (!job.scope.phonesOff) append("<li>Repeat the radio scan with all phones off.</li>")
@@ -297,6 +334,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         put("leads.csv", csv(listOf("priority", "source", "identifier", "maker", "signal", "why", "resolution", "note"), leads.map { listOf(it.priority.label, it.source, it.identifier, it.vendor, it.signal, it.why, mark(it).resolution.label, mark(it).note) }))
         put("wifi_aps.csv", csv(listOf("bssid", "ssid", "hidden", "channel", "mhz", "security", "maker", "randomized", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "beacons", "client", "signatures"), job.aps.values.map { listOf(it.bssid, it.ssid, "${it.hidden}", num(it.channel), num(it.freqMhz), it.security, it.vendor.orEmpty(), "${it.random}", db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.beacons}", "${job.isClient(it)}", Survey.names(it.signatures).joinToString("; ")) }))
         put("wifi_clients.csv", csv(listOf("mac", "maker", "randomized", "connected_bssid", "connected_ssid", "looking_for", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "frames", "signatures"), job.stations.values.map { listOf(it.mac, it.vendor.orEmpty(), "${it.random}", it.bssid.orEmpty(), it.bssid?.let { b -> job.aps[b]?.ssid }.orEmpty(), it.probes.keys.joinToString("; "), db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.frames}", Survey.names(it.signatures).joinToString("; ")) }))
+        if (job.lan.isNotEmpty()) put("network.csv", csv(listOf("network", "ip", "mac", "maker", "randomized", "name", "services", "open_ports", "camera_like", "why", "router", "scanned"), job.lan.flatMap { n -> n.hosts.map { listOf(n.network, it.ip, it.mac, it.vendor.orEmpty(), "${it.random}", it.name, it.services, it.ports.joinToString(" "), "${it.camera}", it.reasons.joinToString("; "), "${it.gateway}", iso(n.at)) } }))
         put("bluetooth.csv", csv(listOf("mac", "name", "type", "maker", "randomized", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "adverts", "signatures"), job.ble.values.map { listOf(it.mac, it.name, it.type, it.vendor.orEmpty(), "${it.random}", db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.adverts}", Survey.names(it.signatures).joinToString("; ")) }))
         for ((tag, text) in job.sdr.csvFiles()) put("rf_$tag.csv", text)
     }

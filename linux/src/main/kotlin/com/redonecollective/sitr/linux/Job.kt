@@ -155,9 +155,14 @@ data class Job(
     val stations: Map<String, StationRecord> = emptyMap(),
     val ble: Map<String, BleRecord> = emptyMap(),
     val sdr: SdrResults = SdrResults(),
+    /** Scans of the client's network, one per network. */
+    val lan: List<LanScan> = emptyList(),
     /** Made-up signals from the built-in demo. Marked on every page of a report. */
     val demo: Boolean = false,
 ) {
+    /** This laptop's own addresses, which show up on the air while it scans a network. */
+    val ownMacs: Set<String> get() = lan.map { it.ownMac }.filter { it.isNotEmpty() }.toSet()
+
     fun isClient(ap: ApRecord): Boolean = ap.ssid.isNotBlank() && clientNetworks.any { it.equals(ap.ssid, ignoreCase = false) }
 }
 

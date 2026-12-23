@@ -10,7 +10,7 @@ then produces an unbranded report you can hand to a client.
 
 It is designed to run on a phone that is **never connected to the internet**.
 
-There is also a free [Linux version](linux/README.md) for a Fedora laptop, which uses the laptop's own
+There is also a free [Linux version](linux/README.md) for a Fedora or Debian laptop, which uses the laptop's own
 Wi-Fi in monitor mode.
 
 > **This app is not a complete bug sweep.** Read the [Disclaimer](#disclaimer) before use.

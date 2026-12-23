@@ -24,6 +24,9 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private val laptop = Radio(helper, ::current)
     private val demo = Demo(::current)
     private val sdr = SdrScanner(::current)
+    private val lan = LanScanner()
+    @Volatile private var lanIface = ""
+    @Volatile private var captureIface = ""
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
     @Volatile private var capturing = false
     private var saved: Job? = null
@@ -103,6 +106,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
 
     private fun idle() {
         if (capturing) throw Refused("Stop the capture first.")
+        if (lan.state.running) throw Refused("Wait for the network scan to finish, or stop it.")
     }
 
     @Synchronized
@@ -112,11 +116,15 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     }
 
     @Synchronized
-    fun start(phase: Phase, zone: String, wifi: String?, bt: Int?, receiver: String, preset: String) {
-        idle()
+    fun start(phase: Phase, zone: String, wifi: String?, bt: Int?, receiver: String, preset: String, lanOn: String = "") {
+        if (capturing) throw Refused("Stop the capture first.")
         val s = current()
         if (wifi == null && bt == null && receiver.isEmpty()) throw Refused("Pick at least one radio.")
+        if (wifi != null && lan.state.running && wifi == lanIface) throw Refused("That Wi-Fi adapter is scanning the client's network. Wait for it to finish.")
+        // Looked up before monitor mode takes the adapter off its network.
+        val alongside = lanOn.ifEmpty { null }?.let { network(it, wifi, s) }
         s.phase = phase
+        captureIface = wifi.orEmpty()
         val now = System.currentTimeMillis()
         val room = zone.trim().take(60)
         s.edit { it.copy(zone = room, captures = it.captures + CaptureSpan(phase, if (phase == Phase.ROOM) room else "", now, now, sdr = receiver)) }
@@ -125,6 +133,45 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
         if (!s.job().demo && receiver.isNotEmpty()) {
             sdr.start(ReceiverSource.valueOf(receiver), SdrSweep.Preset.entries.firstOrNull { it.name == preset } ?: SdrSweep.Preset.FULL)
         }
+        if (alongside != null) scanLan(alongside, s)
+    }
+
+    /** Networks this laptop is on right now. */
+    private fun joined(s: Survey?): List<JoinedNetwork> = if (s?.job()?.demo == true) listOf(Demo.NETWORK) else Networks.joined()
+
+    private fun network(iface: String, capture: String?, s: Survey): JoinedNetwork {
+        if (iface == capture) throw Refused("One Wi-Fi adapter cannot capture and scan the network at the same time. Scan separately, or plug in a second adapter.")
+        return joined(s).firstOrNull { it.iface == iface } ?: throw Refused("This laptop is not on that network any more. Join it and try again.")
+    }
+
+    /** Scans a joined network, by itself or while another adapter captures. */
+    @Synchronized
+    fun scanNetwork(iface: String) {
+        val s = current()
+        if (lan.state.running) throw Refused("A network scan is already running.")
+        scanLan(network(iface, captureIface.takeIf { capturing }, s), s)
+    }
+
+    private fun scanLan(net: JoinedNetwork, s: Survey) {
+        fun keep(scan: LanScan) {
+            s.edit { j -> j.copy(lan = j.lan.filterNot { it.sameNetwork(scan) } + scan) }
+        }
+        if (s.job().demo) return keep(Demo.lan(System.currentTimeMillis()))
+        lanIface = net.iface
+        lan.start(net, ::keep)
+    }
+
+    fun stopNetworkScan() = lan.stop()
+
+    fun removeNetworkScan(at: Long) = edit { j -> j.copy(lan = j.lan.filterNot { it.at == at }) }
+
+    /** Adapters and joined networks, asked for again and again because adapters get plugged in and networks joined. */
+    fun networks(): JsonObject = buildJsonObject {
+        val s = survey
+        val on = joined(s)
+        val wifi = if (s?.job()?.demo == true) listOf("demo0", Demo.NETWORK.iface) else Hardware.find().wifi
+        putJsonArray("adapters") { for (w in wifi) addJsonObject { put("name", w); put("network", on.firstOrNull { it.iface == w }?.label.orEmpty()) } }
+        putJsonArray("networks") { for (n in on) addJsonObject { put("iface", n.iface); put("wifi", n.wifi); put("label", n.label); put("ip", "${n.ip}/${n.prefix}") } }
     }
 
     @Synchronized
@@ -161,6 +208,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     }
 
     fun shutdown() {
+        lan.stop()
         runCatching { stop() }
         runCatching { synchronized(this) { save() } }
     }
@@ -214,6 +262,21 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                 putJsonArray("freqs") { radio.freqs.forEach { add(it) } }
             }
             putJsonObject("sdr") { put("running", scan.running); put("progress", scan.progress); put("sweeps", scan.sweeps); put("message", scan.message) }
+            val net = lan.state
+            putJsonObject("lan") { put("running", net.running); put("progress", net.progress); put("phase", net.phase); put("message", net.message) }
+            putJsonArray("scans") {
+                val air = Reconciled(job).both.map { it.mac }.toSet()
+                for (n in job.lan) addJsonObject {
+                    put("network", n.network); put("at", n.at); put("ip", "${n.ip}/${n.prefix}")
+                    putJsonArray("hosts") {
+                        for (h in n.hosts) addJsonObject {
+                            put("ip", h.ip); put("mac", h.mac); put("maker", if (h.random) "Changing address" else h.vendor.orEmpty()); put("name", h.name); put("services", h.services)
+                            put("camera", h.camera); put("flag", h.camera || h.mac in flagged); put("gateway", h.gateway); put("why", h.reasons.joinToString("; ")); put("air", h.mac in air)
+                            put("sort", (com.redonecollective.sitr.domain.net.NetworkCheck.ipToInt(h.ip) ?: 0).toLong() and 0xffffffffL)
+                        }
+                    }
+                }
+            }
             putJsonArray("leads") {
                 for (l in leads) addJsonObject {
                     val m = job.marks[l.key] ?: Mark()
@@ -271,6 +334,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
             "clusters" -> Charts.clusters(job, macs)
             "looking" -> Charts.lookingFor(job, macs)
             "aps" -> Charts.accessPoints(job, macs)
+            "network" -> job.lan.joinToString("") { Charts.lanMap(it, macs, it.network in job.clientNetworks) }
             "bluetooth" -> Charts.bluetooth(job, leads)
             "spectrum" -> SdrResults.RECEIVERS.joinToString("") { r ->
                 Charts.spectrum(job.sdr, r, job.sdr.compared(r).filter { SdrSweep.isPriority(SdrSweep.classify(it, SdrResults.cfgFor(r).spurHz)) }.map { it.hz })
