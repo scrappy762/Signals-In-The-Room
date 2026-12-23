@@ -1,16 +1,5 @@
 package com.redonecollective.sitr.domain.assist
 
-/** One finding the model may use. [id] is how a draft cites it, such as "F3". */
-data class Fact(val id: String, val text: String, /** A draft that leaves this one out is refused. */ val required: Boolean = false)
-
-/**
- * What a language model is allowed to know: SITR's own findings, already counted and judged, with every name and
- * address swapped for a label. The model never sees a raw capture.
- */
-data class FactSheet(val facts: List<Fact>, val labels: Labels) {
-    fun asText(): String = facts.joinToString("\n") { "[${it.id}] ${it.text}" }
-}
-
 /**
  * Swaps real names for labels such as "Network A" and back. Names on the air are chosen by strangers, so this keeps
  * client details out of the prompt and also stops a network name from giving the model instructions.
@@ -45,10 +34,10 @@ class Labels {
         return SLOT.replace(out) { slots[it.groupValues[1].toInt()] }
     }
 
-    /** Puts the real names back, for the operator's eyes. */
+    /** Puts the real names back in quotes, so a name made of words cannot pass for part of the sentence. */
     fun restore(text: String): String {
         val real = byName.entries.associate { (k, v) -> v to k.second }
-        return LABEL.replace(text) { real[it.value] ?: it.value }
+        return LABEL.replace(text) { m -> real[m.value]?.let { "\"$it\"" } ?: m.value }
     }
 
     companion object {

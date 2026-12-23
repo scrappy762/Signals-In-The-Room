@@ -158,6 +158,35 @@ const maxCol = { name: "Strongest", cls: "num", get: (r) => r.max, sort: (r) => 
 const outsideCol = { name: "Outside", cls: "num", get: (r) => r.outside, sort: (r) => r.outside ?? -999 };
 const flag = (r) => (r.flag ? el("span", { class: "flagged", title: "To check" }, "⚑ ") : null);
 
+// ---------- writing model ----------
+
+let asked = "", saving = Promise.resolve(), shownSummary = "";
+/** Redraws only the summary, and not while it is being edited: the rest of its page holds half-typed answers. */
+function freshSummary() {
+  const { summary: s, ...ai } = state.ai, now = JSON.stringify([ai, s && [s.at, s.accepted, s.current], state.capturing]);
+  if (now === shownSummary || !$("clientsummary") || document.activeElement === $("summarytext")) return;
+  shownSummary = now;
+  $("clientsummary").replaceChildren(...clientSummary().filter(Boolean));
+}
+const paragraphs = (t) => t.split(/\n\s*\n/).map((p) => el("p", {}, p));
+/** The model's file, then the draft, then what the operator accepted. */
+function clientSummary() {
+  const ai = state.ai, s = ai.summary;
+  const going = ai.running ? el("div", { class: "row" }, el("span", { class: "live" }, `${ai.doing}… ${ai.percent}%`), el("button", { onclick: () => act("aistop") }, "Stop")) : null;
+  const wrong = ai.message ? el("p", { class: "warntext" }, ai.message) : null;
+  if (!ai.ready) return [el("h2", {}, "Client summary (optional)"), el("div", { class: "card" },
+    el("p", { class: "sub", style: "margin-top:0" }, `A writing model on this laptop can draft a plain-language summary and explain how to check an item. It is one ${ai.size} GB file. Nothing about a job ever leaves the laptop.`),
+    going || el("div", { class: "row" }, el("button", { onclick: () => act("modelfetch") }, ai.unchecked ? "Check the copied file" : "Download the model")), wrong,
+    el("p", { class: "meter" }, "For a laptop that is never online, copy the file here: ", el("span", { class: "mac", style: "white-space:normal" }, ai.path)))];
+  const box = el("textarea", { id: "summarytext", style: "min-height:260px", value: s ? s.text : "", "aria-label": "Client summary", onchange: (e) => (saving = act("summarykeep", { text: e.target.value, accept: false })) });
+  const write = el("button", { class: s ? "" : "go", disabled: state.capturing, onclick: () => act("summary") }, s ? "Write it again" : "Write a client summary");
+  return [el("h2", {}, "Client summary"), el("div", { class: "card" },
+    s ? el("p", { class: s.accepted && s.current ? "live" : "warntext", style: "margin-top:0" }, !s.current ? "The findings have changed since this was written, so it is left out of the report." : s.accepted ? "Accepted. It goes in the report." : "This is a draft by AI and can be wrong. Read it, correct it, then accept it. It is not in the report yet.")
+      : el("p", { class: "sub", style: "margin-top:0" }, "Drafts a plain-language page from the flagged items and your on-site results. You read and accept it before it goes in the report."),
+    s ? box : null, going,
+    ai.running ? null : el("div", { class: "row", style: "margin-top:10px" }, s && s.current && !s.accepted ? el("button", { class: "go", onclick: () => saving.then(() => act("summarykeep", { text: $("summarytext").value, accept: true })) }, "Accept for the report") : null, write, s ? el("button", { onclick: () => act("summarydrop") }, "Remove") : null), wrong)];
+}
+
 const pages = {
   leads() {
     const bad = state.leads.some((l) => l.resolution === "THREAT"), open = state.leads.some((l) => ["OPEN", "NOT_FOUND"].includes(l.resolution) && l.priority !== "LOW");
@@ -173,7 +202,9 @@ const pages = {
           el("div", {}, el("span", { class: "tag " + l.priority }, { HIGH: "High", MEDIUM: "Medium", LOW: "Low" }[l.priority]), el("div", { class: "dimt" }, l.source)),
           el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.signal === "n/a" ? "" : l.source === "RF" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
           el("div", { class: "act" }, sel, note, mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null,
-            l.rfHz ? el("button", { onclick: () => { view = "spectrum"; drawn = ""; render(true); locate({ receiver: l.key.split(":")[1], hz: String(l.rfHz) }); } }, "Locate") : null));
+            l.rfHz ? el("button", { onclick: () => { view = "spectrum"; drawn = ""; render(true); locate({ receiver: l.key.split(":")[1], hz: String(l.rfHz) }); } }, "Locate") : null,
+            state.ai.ready && !l.advice ? el("button", { disabled: state.ai.running || state.capturing, onclick: () => { asked = l.key; act("advise", { key: l.key }); } }, state.ai.running && asked === l.key ? "Thinking…" : "How to check it") : null),
+          l.advice ? el("div", { class: "advice" }, el("b", {}, "How to check it"), ...paragraphs(l.advice), el("small", {}, "Written by AI on this laptop. It can be wrong.")) : null);
       }),
     ];
   },
@@ -278,6 +309,7 @@ const pages = {
         el("button", { class: "go", onclick: (e) => { e.target.disabled = true; e.target.textContent = "Building…"; act("report").then((name) => { drawn = ""; render(true); if (name) window.open("/report/" + name, "_blank"); }); } }, "Build report"),
         el("button", { onclick: () => act("folder") }, "Open report folder"), el("button", { onclick: () => call("close", {}).then(showHome).catch((e) => toast(e.message)) }, "Close job")),
         el("p", { class: "meter", style: "margin:10px 0 0" }, state.reportStatus || "Makes a PDF and CSV files of everything heard.")),
+      el("div", { id: "clientsummary" }, clientSummary()),
       el("div", { class: "grid" },
         el("label", { class: "field" }, "Site or job name", el("input", { type: "text", value: j.title, maxLength: 120, onchange: put("title") })),
         el("label", { class: "field" }, "Operator", el("input", { type: "text", value: j.operator, maxLength: 120, onchange: put("operator") }))),
@@ -301,7 +333,8 @@ function render(force) {
   detail();
   // A page being typed in or chosen from is left alone.
   const busy = $("main").contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-  if (!force && (busy || view === "report")) return;
+  if (!force && view === "report") return freshSummary();
+  if (!force && busy) return;
   const top = $("main").scrollTop, old = $("drawing"), ear = $("soundlive"), near = $("locating");
   $("main").replaceChildren(...pages[view]().filter(Boolean));
   if (old && $("drawing") && !force) $("drawing").replaceWith(old);

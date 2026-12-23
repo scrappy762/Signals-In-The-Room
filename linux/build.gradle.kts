@@ -31,7 +31,18 @@ java {
     targetCompatibility = JavaVersion.VERSION_17
 }
 
+/**
+ * The language model's own process. The library is built with a newer Kotlin than this project, so only this Java
+ * part is compiled against it, and the app starts it as a separate program.
+ */
+val model: SourceSet by sourceSets.creating
+
+tasks.named<JavaCompile>("compileModelJava") {
+    options.release.set(21)
+}
+
 dependencies {
+    "modelImplementation"("com.google.ai.edge.litertlm:litertlm-jvm:0.16.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     implementation("org.json:json:20240303")
@@ -51,3 +62,27 @@ tasks.processResources {
     inputs.property("version", v)
     filesMatching("version.txt") { expand("version" to v) }
 }
+
+// Kept apart from the app's own libraries, which are different versions.
+val modelJar by tasks.registering(Jar::class) {
+    archiveBaseName.set("sitr-model")
+    from(model.output)
+}
+
+/** The library without its copies for other systems, which are two thirds of it. */
+val modelEngine by tasks.registering(Jar::class) {
+    archiveBaseName.set("litertlm")
+    val arch = if (System.getProperty("os.arch") == "aarch64") "linux-aarch64" else "linux-x86_64"
+    from({ model.runtimeClasspath.filter { it.name.startsWith("litertlm-jvm") }.map { zipTree(it) } })
+    exclude { "/jni/" in it.path && "/jni/$arch" !in it.path }
+    exclude("META-INF/MANIFEST.MF")
+}
+
+val modelLib by tasks.registering(Sync::class) {
+    from(modelJar, modelEngine, model.runtimeClasspath.filter { it.extension == "jar" && !it.name.startsWith("litertlm-jvm") })
+    into(layout.buildDirectory.dir("model"))
+}
+
+distributions.main { contents { from(modelLib) { into("model") } } }
+
+tasks.test { systemProperty("sitr.model.lib", layout.buildDirectory.dir("model").get().asFile.path) }

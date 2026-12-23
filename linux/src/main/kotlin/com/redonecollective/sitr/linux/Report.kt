@@ -56,6 +56,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>${esc(title)}</title><style>$CSS</style></head><body>")
         if (job.demo) append("<p class=\"demo\">DEMONSTRATION. Every signal in this report is made up.</p>")
         append("<h1>${esc(title)}</h1><p class=\"lead-line\">BLUF: ${esc(bottomLine())} See the scope disclaimer in section 1.1.</p>")
+        client()
         summary()
         items()
         wifi()
@@ -68,6 +69,14 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         conclusion()
         append("<h2>Disclaimer</h2><p>${esc(SitrDisclaimer.REPORT_SUMMARY)}</p><p>Signature matches and priorities are indications to follow up. They are not device identification, confirmation of surveillance or a legal finding. Signal strength suggests distance but does not prove it.</p>")
         append("</body></html>")
+    }
+
+    /** Only what the operator accepted, and only while it matches the findings. */
+    private fun StringBuilder.client() {
+        val s = Assist.accepted(job) ?: return
+        append("<h2>Summary for the client</h2>")
+        s.text.split(Regex("\\n\\s*\\n")).filter { it.isNotBlank() }.forEach { append("<p>${esc(it.trim())}</p>") }
+        append("<p class=\"note\">Drafted with AI on the survey laptop and reviewed by the operator.</p>")
     }
 
     private fun StringBuilder.summary() {

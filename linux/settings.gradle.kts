@@ -7,7 +7,10 @@ pluginManagement {
 }
 
 dependencyResolutionManagement {
-    repositories { mavenCentral() }
+    repositories {
+        mavenCentral()
+        google { content { includeGroup("com.google.ai.edge.litertlm") } }
+    }
 }
 
 rootProject.name = "sitr-linux"
