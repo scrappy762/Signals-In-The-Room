@@ -3,6 +3,7 @@ package com.redonecollective.sitr.domain.sdr
 import com.redonecollective.sitr.domain.RfReport
 import com.redonecollective.sitr.domain.RfRow
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
+import kotlinx.serialization.Serializable
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.min
@@ -150,6 +151,7 @@ object SdrSweep {
 
     enum class Versus { NONE, NEW, STRONGER, SAME }
 
+    @Serializable
     data class Detection(
         val hz: Long,
         val peakDb: Float,
