@@ -1,12 +1,18 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.data.ProjectStore
 import com.redonecollective.sitr.domain.ReceiverSource
+import com.redonecollective.sitr.domain.project.Project
+import com.redonecollective.sitr.domain.project.ProjectCompare
+import com.redonecollective.sitr.domain.project.ProjectFile
+import com.redonecollective.sitr.domain.project.SweepSource
 import com.redonecollective.sitr.domain.sdr.Locate
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import com.redonecollective.sitr.domain.sound.SoundResults
 import com.redonecollective.sitr.domain.sound.SoundVersus
 import com.redonecollective.sitr.domain.sound.Ultrasound
+import kotlinx.serialization.json.JsonArrayBuilder
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -18,9 +24,15 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import java.io.File
+import java.util.UUID
 
 /** Everything the screen can do. One job is open at a time, and one capture runs at a time. */
-class App(private val store: JobStore, helper: List<String>, private val demoOnly: Boolean = false) {
+class App(
+    private val store: JobStore,
+    helper: List<String>,
+    private val demoOnly: Boolean = false,
+    private val projects: ProjectStore = ProjectStore(File(store.root.absoluteFile.parentFile, "projects")),
+) {
     class Refused(message: String) : Exception(message)
 
     @Volatile private var survey: Survey? = null
@@ -78,11 +90,20 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     }
 
     @Synchronized
-    fun create(title: String, demo: Boolean) {
+    fun create(title: String, demo: Boolean, project: String = "") {
         idle()
         save()
+        val siblings = if (project.isEmpty()) emptyList() else sweepsOf(folder(project))
+        if (siblings.isNotEmpty()) sameSort(demo || demoOnly, siblings)
         var job = store.create(title.trim().take(120), System.currentTimeMillis(), demo || demoOnly)
         if (job.demo) job = job.copy(clientNetworks = Demo.CLIENT_NETWORKS)
+        // The next visit to a site has the same networks and usually the same operator.
+        if (siblings.isNotEmpty() && !job.demo) job = job.copy(clientNetworks = siblings.flatMap { it.clientNetworks }.distinct(), operator = siblings.maxBy { it.start }.operator)
+        if (project.isNotEmpty()) {
+            job = job.copy(uid = UUID.randomUUID().toString(), zone = job.title)
+            projects.add(project, job.id)
+        }
+        store.save(job)
         survey = Survey(job)
     }
 
@@ -109,6 +130,228 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
             survey = null
         }
         store.delete(id)
+        projects.remove(id)
+    }
+
+    // ---------- projects ----------
+
+    private fun folder(id: String): Project = projects.load(id) ?: throw Refused("That project could not be read.")
+
+    private fun sweepsOf(p: Project): List<Job> = p.sweeps.mapNotNull { store.load(it) }
+
+    private fun sameSort(demo: Boolean, others: List<Job>) {
+        if (others.any { it.demo != demo }) throw Refused("Made-up demo sweeps and real ones cannot share a project.")
+    }
+
+    private fun combined(id: String): Combined {
+        save()
+        return folder(id).let { Combined(it, sweepsOf(it)) }
+    }
+
+    @Synchronized
+    fun newProject(name: String): String {
+        if (name.isBlank()) throw Refused("Give the project a name, such as the client or the site.")
+        return projects.create(name, System.currentTimeMillis()).id
+    }
+
+    @Synchronized
+    fun renameProject(id: String, name: String) = projects.rename(id, name)
+
+    /** Removes the folder. Its sweeps stay on the laptop unless the operator says otherwise. */
+    @Synchronized
+    fun deleteProject(id: String, sweeps: Boolean) {
+        val p = folder(id)
+        if (sweeps) p.sweeps.forEach { delete(it) }
+        projects.delete(id)
+        File(reports, id).deleteRecursively()
+    }
+
+    /** An empty [project] takes the sweep out of the one it is in. */
+    @Synchronized
+    fun move(sweep: String, project: String) {
+        save()
+        val job = store.load(sweep) ?: throw Refused("That sweep could not be read.")
+        if (project.isEmpty()) return projects.remove(sweep)
+        sameSort(job.demo, sweepsOf(folder(project)).filter { it.id != sweep })
+        identified(job)
+        projects.add(project, sweep)
+    }
+
+    @Synchronized
+    fun setRoom(project: String, sweep: String, room: String) = projects.setRoom(project, sweep, room)
+
+    /** Sweeps from before projects have no name of their own that holds on other devices. They get one when they need it. */
+    private fun identified(job: Job): Job {
+        if (job.uid.isNotEmpty()) return job
+        val uid = UUID.randomUUID().toString()
+        return change(job.id) { it.copy(uid = uid) }
+    }
+
+    /** Changes a sweep on disk, or in memory when it is the open one. */
+    private fun change(id: String, how: (Job) -> Job): Job {
+        val s = survey?.takeIf { it.job().id == id }
+        if (s != null) {
+            s.edit(how)
+            save()
+            return s.job()
+        }
+        return how(store.load(id) ?: throw Refused("A sweep could not be read.")).also(store::save)
+    }
+
+    /** Settles an item of the project in every sweep that flagged it. */
+    @Synchronized
+    fun markProject(id: String, key: String, mark: Mark) {
+        for ((sweep, lead) in combined(id).targets(key)) change(sweep) { it.copy(marks = it.marks + (lead to mark)) }
+    }
+
+    fun projectReport(id: String): String {
+        val c = synchronized(this) { combined(id) }
+        if (c.parts.isEmpty()) throw Refused("Add a sweep to the project first.")
+        val dir = File(reports, id)
+        // The files are numbered by sweep, so ones from a longer report must not stay behind.
+        dir.listFiles().orEmpty().filter { it.isFile }.forEach { it.delete() }
+        return Report.write(Report(c), dir).name
+    }
+
+    private val reports = File(projects.dir, "reports")
+    fun projectReportDir(id: String): File = File(reports, folder(id).id)
+
+    /**
+     * Writes a project, or some of its sweeps, or one loose sweep into a single file in Downloads. Returns the file.
+     */
+    @Synchronized
+    fun share(project: String, sweeps: List<String>, notes: Boolean, password: String, to: File = Hardware.downloads()): File {
+        save()
+        val p = if (project.isEmpty()) null else folder(project)
+        val ids = sweeps.ifEmpty { p?.sweeps.orEmpty() }.filter { store.exists(it) && (p == null || it in p.sweeps) }
+        if (ids.isEmpty()) throw Refused("There is no sweep to share.")
+        if (ids.size > ProjectFile.MAX_SWEEPS) throw Refused("Share at most ${ProjectFile.MAX_SWEEPS} sweeps at a time.")
+        val now = System.currentTimeMillis()
+        val jobs = ids.map { id -> { ->
+            val job = identified(store.load(id) ?: throw Refused("A sweep could not be read."))
+            if (job.demo) throw Refused("Demo sweeps are made up, so they are not shared.")
+            // The job's name on this laptop means nothing elsewhere.
+            Exchange.pack(job, store.phone(id), Exchange.room(job, p?.rooms?.get(id)), store.text(job)).let { if (notes) it else ProjectFile.withoutNotes(it) }
+        } }
+        val name = p?.name ?: store.load(ids[0])!!.title
+        val data = try {
+            ProjectFile.write(p?.id.orEmpty(), name, p?.createdAt ?: now, now, jobs, password)
+        } catch (e: ProjectFile.Unreadable) {
+            throw Refused(e.message!!)
+        }
+        to.mkdirs()
+        val base = ProjectFile.suggestedName(name, now).removeSuffix(".${ProjectFile.EXTENSION}")
+        val file = generateSequence(1) { it + 1 }.map { File(to, if (it == 1) "$base.${ProjectFile.EXTENSION}" else "$base-$it.${ProjectFile.EXTENSION}") }.first { !it.exists() }
+        Hardware.writePrivate(file, data)
+        return file
+    }
+
+    @Volatile private var waiting: ByteArray? = null
+
+    /**
+     * Adds the sweeps of a file to [project], or to the project the file names, making it if needed. A sweep that is
+     * here already is brought up to date and stays where the operator put it.
+     */
+    @Synchronized
+    fun import(data: ByteArray?, project: String, password: String): JsonObject {
+        val bytes = data ?: waiting ?: throw Refused("Pick the file again.")
+        save()
+        var target = if (project.isEmpty()) null else folder(project)
+        val here = store.list().filter { it.uid.isNotEmpty() }.associate { it.uid to it.id }.toMutableMap()
+        var added = 0
+        var updated = 0
+        try {
+            ProjectFile.read(bytes, password) { h, packed ->
+                val into = target ?: (h.id.takeIf { it.isNotEmpty() }?.let { projects.load(it) ?: projects.create(h.name, System.currentTimeMillis(), it) } ?: projects.create(h.name, System.currentTimeMillis())).also { target = it }
+                val old = here[packed.sit.summary.id]
+                val job = Exchange.unpack(packed, old ?: store.newId(packed.sit.summary.startAt), store::parse)
+                sameSort(job.demo, projects.load(into.id)!!.sweeps.take(1).mapNotNull { store.load(it) })
+                if (old != null) {
+                    val mine = store.load(old) ?: throw Refused("A sweep could not be read.")
+                    if (survey?.job()?.id == old) throw Refused("Close the open sweep first.")
+                    store.save(Exchange.update(mine, job))
+                    if (packed.laptop == null && packed.extra.source == SweepSource.PHONE && job.end > mine.end) store.savePhone(old, packed.sit)
+                    if (projects.of(old) == null) projects.add(into.id, old, packed.extra.room)
+                    updated++
+                } else {
+                    if (packed.extra.source == SweepSource.PHONE) store.savePhone(job.id, packed.sit)
+                    store.save(job)
+                    here[job.uid] = job.id
+                    projects.add(into.id, job.id, packed.extra.room)
+                    added++
+                }
+            }
+        } catch (e: ProjectFile.PasswordNeeded) {
+            waiting = bytes
+            return buildJsonObject { put("password", true); put("wrong", e.wrong) }
+        } catch (e: ProjectFile.Unreadable) {
+            throw Refused(e.message!!)
+        }
+        waiting = null
+        return buildJsonObject { put("project", target?.id.orEmpty()); put("added", added); put("updated", updated) }
+    }
+
+    fun project(id: String): JsonObject {
+        val c = synchronized(this) { combined(id) }
+        val views = c.parts.map { it.view }
+        return buildJsonObject {
+            put("id", c.project.id); put("name", c.project.name); put("bluf", if (c.parts.isEmpty()) "No sweeps yet. Start one here, or import one from a phone or another operator." else Report(c).bottomLine())
+            put("demo", c.job.demo)
+            putJsonArray("sweeps") {
+                for (p in c.parts.reversed()) addJsonObject {
+                    put("id", p.job.id); put("title", p.job.title); put("room", c.project.rooms[p.job.id].orEmpty()); put("guess", p.room); put("outside", p.view.outside); put("start", p.job.start)
+                    put("minutes", (p.job.captures.sumOf { it.end - it.start } + 30_000) / 60_000); put("source", p.view.source.label); put("operator", p.job.operator); put("captured", p.job.captures.isNotEmpty())
+                    put("wifi", p.job.aps.size + p.job.stations.size); put("ble", p.job.ble.size); put("rf", com.redonecollective.sitr.domain.sdr.SdrResults.RECEIVERS.sumOf { p.job.sdr.of(it).raw.size })
+                    put("flagged", p.leads.count { it.priority != Priority.LOW })
+                }
+            }
+            putJsonArray("leads") { leads(c.leads, c.job) }
+            ProjectCompare.suggested(views)?.let { (a, b) -> put("earlier", a.id); put("later", b.id) }
+            putJsonArray("timelines") {
+                for (t in ProjectCompare.timelines(views)) addJsonObject {
+                    put("room", t.room); put("repeated", t.repeated)
+                    putJsonArray("sweeps") { for (v in t.sweeps) addJsonObject { put("name", if (t.repeated) "" else v.room.ifEmpty { v.name }); put("start", v.start) } }
+                    // Everything stays in the report's files. The screen takes the first few hundred.
+                    putJsonArray("rows") {
+                        for (r in t.rows.filter { it.device.flag || t.repeated || it.heard.count { h -> h != null } > 1 }.take(400)) addJsonObject {
+                            put("mac", r.device.mac); put("name", r.device.name); put("maker", r.device.maker); put("kind", r.device.kind.label); put("flag", r.device.flag); put("cleared", r.device.cleared); put("trend", r.trend.label)
+                            putJsonArray("levels") { r.heard.forEachIndexed { i, h -> add(if (h != null) h.level?.toString() ?: "heard" else if (r.device.kind in t.sweeps[i].kinds) "\u2013" else "") } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun compare(id: String, a: String, b: String): JsonObject {
+        val views = synchronized(this) { combined(id) }.parts.map { it.view }
+        val c = ProjectCompare.between(views.firstOrNull { it.id == a } ?: throw Refused("Pick two sweeps."), views.firstOrNull { it.id == b } ?: throw Refused("Pick two sweeps."))
+        return buildJsonObject {
+            put("earlier", c.earlier.id); put("later", c.later.id); put("new", c.new.size); put("gone", c.gone.size); put("both", c.both.size)
+            put("before", c.changing.first); put("now", c.changing.second)
+            putJsonArray("limits") { c.limits.forEach { add(it) } }
+            putJsonArray("rows") {
+                for ((what, x) in (c.new.map { "New" to it } + c.gone.map { "Not heard" to it } + c.both.map { (if (it.stronger) "Stronger" else if (it.weaker) "Weaker" else "Same") to it })) addJsonObject {
+                    put("change", what); put("mac", x.device.mac); put("name", x.device.name); put("maker", x.device.maker); put("kind", x.device.kind.label); put("flag", x.device.flag)
+                    put("before", JsonPrimitive(x.before?.level)); put("after", JsonPrimitive(x.after?.level))
+                }
+            }
+            putJsonArray("signals") {
+                for (s in c.signals) addJsonObject {
+                    put("range", com.redonecollective.sitr.domain.sdr.SdrResults.rangeFor(s.receiver))
+                    putJsonArray("new") { s.new.take(60).forEach { add("${it.mhz} MHz, ${it.snrDb.toInt()} dB") } }
+                    putJsonArray("gone") { s.gone.take(60).forEach { add("${it.mhz} MHz") } }
+                }
+            }
+        }
+    }
+
+    private fun JsonArrayBuilder.leads(all: List<Lead>, job: Job) {
+        for (l in all) addJsonObject {
+            val m = job.marks[l.key] ?: Mark()
+            put("key", l.key); put("rfHz", l.rfHz); put("source", l.source); put("id", l.identifier); put("maker", l.vendor); put("signal", l.signal); put("why", l.why)
+            put("priority", l.priority.name); put("resolution", m.resolution.name); put("note", m.note)
+        }
     }
 
     private fun idle() {
@@ -313,8 +556,17 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     // ---------- what the screen shows ----------
 
     fun jobs(): JsonObject = buildJsonObject {
+        val all = store.list()
+        val folders = projects.list()
+        putJsonArray("projects") {
+            for (p in folders) addJsonObject {
+                val of = all.filter { it.id in p.sweeps }
+                put("id", p.id); put("name", p.name); put("created", p.createdAt); put("sweeps", of.size); put("last", JsonPrimitive(of.maxOfOrNull { it.start }))
+            }
+        }
         putJsonArray("jobs") {
-            for (j in store.list()) addJsonObject {
+            for (j in all) addJsonObject {
+                put("project", folders.firstOrNull { j.id in it.sweeps }?.id.orEmpty())
                 put("id", j.id); put("title", j.title); put("created", j.createdAt); put("demo", j.demo)
                 put("aps", j.aps.size); put("clients", j.stations.size); put("ble", j.ble.size)
             }
@@ -343,7 +595,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
             put("bluf", Report(job).bottomLine())
             put("reportStatus", reportStatus)
             putJsonObject("job") {
-                put("id", job.id); put("title", job.title); put("operator", job.operator); put("zone", job.zone); put("notes", job.notes); put("demo", job.demo)
+                put("id", job.id); put("project", projects.of(job.id)?.id.orEmpty()); put("title", job.title); put("operator", job.operator); put("zone", job.zone); put("notes", job.notes); put("demo", job.demo)
                 putJsonArray("clientNetworks") { job.clientNetworks.forEach { add(it) } }
                 putJsonObject("scope") {
                     put("wholeSite", job.scope.wholeSite); put("nljd", job.scope.nljd); put("physical", job.scope.physical); put("thermal", job.scope.thermal)
@@ -375,13 +627,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                     }
                 }
             }
-            putJsonArray("leads") {
-                for (l in leads) addJsonObject {
-                    val m = job.marks[l.key] ?: Mark()
-                    put("key", l.key); put("rfHz", l.rfHz); put("source", l.source); put("id", l.identifier); put("maker", l.vendor); put("signal", l.signal); put("why", l.why)
-                    put("priority", l.priority.name); put("resolution", m.resolution.name); put("note", m.note)
-                }
-            }
+            putJsonArray("leads") { leads(leads, job) }
             putJsonArray("aps") {
                 for (a in job.aps.values) addJsonObject {
                     put("mac", a.bssid); put("ssid", a.ssid); put("hidden", a.hidden); put("ch", a.channel); put("band", Dot11Parser.bandOf(a.freqMhz)); put("freq", a.freqMhz)

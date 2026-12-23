@@ -11,6 +11,8 @@ import kotlinx.serialization.json.jsonPrimitive
 import java.io.DataInputStream
 import java.io.EOFException
 import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
 import java.io.InputStream
 
 /** What the laptop has to listen with. */
@@ -24,6 +26,22 @@ data class Hardware(val wifi: List<String>, val bluetooth: List<Int>, val rtlTcp
 
         fun onPath(name: String): String? = (System.getenv("PATH").orEmpty().split(':') + listOf("/usr/bin", "/usr/local/bin", "/usr/sbin"))
             .map { File(it, name) }.firstOrNull { it.canExecute() && it.isFile }?.path
+
+        /** The desktop's own downloads folder, which has another name in other languages. */
+        fun downloads(): File {
+            val home = System.getProperty("user.home")
+            val named = onPath("xdg-user-dir")?.let { exe ->
+                runCatching { ProcessBuilder(exe, "DOWNLOAD").redirectErrorStream(true).start().inputStream.bufferedReader().readText().trim() }.getOrNull()
+            }
+            return named?.takeIf { it.startsWith("/") && it != home }?.let(::File) ?: File(home, "Downloads")
+        }
+
+        /** Readable by this user only, from the moment the file exists. */
+        fun writePrivate(file: File, data: ByteArray) {
+            val owner = PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------"))
+            runCatching { Files.createFile(file.toPath(), owner) }.getOrElse { file.createNewFile() }
+            file.writeBytes(data)
+        }
     }
 }
 

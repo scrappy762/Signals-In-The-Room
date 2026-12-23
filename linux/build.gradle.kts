@@ -19,6 +19,7 @@ kotlin {
             "com/redonecollective/sitr/linux/**",
             "com/redonecollective/sitr/domain/**",
             "com/redonecollective/sitr/data/DeviceStore.kt",
+            "com/redonecollective/sitr/data/ProjectStore.kt",
             "com/redonecollective/sitr/data/SdrSource.kt",
             "com/redonecollective/sitr/data/RtlTcpClient.kt",
             "com/redonecollective/sitr/data/SdrLocator.kt",

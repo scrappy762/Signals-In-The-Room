@@ -109,6 +109,11 @@ object SitrDisclaimer {
             "This comparison is two windows of signals heard by a phone-based mobile TSCM tool. " +
             "A Bluetooth device that rotates its address appears as a new row."
 
+    fun project(sweeps: Int): String =
+        "$REPORT_SUMMARY\n\n$NOT_A_FULL_SWEEP\n\n$INDICATIONS\n\n$LOCATION\n\n$REPORT_LIABILITY\n\n" +
+            "This report covers $sweeps saved ${if (sweeps == 1) "sweep" else "sweeps"}. A device that was off or silent during all of them does not appear. " +
+            "Signals change with where the equipment stood, so a difference between two sweeps is a reason to look, not a finding."
+
     fun experimentalMarkdown(): String = buildString {
         appendLine("## Disclaimer (repeat this in your answer)")
         appendLine(REPORT_SUMMARY)

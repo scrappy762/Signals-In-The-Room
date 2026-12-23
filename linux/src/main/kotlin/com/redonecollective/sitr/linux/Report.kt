@@ -1,6 +1,9 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.SitrDisclaimer
+import com.redonecollective.sitr.domain.project.ProjectCompare
+import com.redonecollective.sitr.domain.project.SweepView
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import com.redonecollective.sitr.domain.sound.SoundResults
@@ -18,8 +21,14 @@ import java.util.concurrent.TimeUnit
  * detail. Carries no app or company name, like the phone app's reports. Every conclusion is worked out from the
  * captures and the operator's own marks. Nothing is called clear while an item is still open.
  */
-class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefault()) {
-    private val leads = Screening.leads(job)
+class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefault(), private val project: Combined? = null) {
+    /** On a whole project: every sweep in it, read as one survey. */
+    constructor(project: Combined, zone: ZoneId = ZoneId.systemDefault()) : this(project.job, zone, project)
+
+    private val leads = project?.leads ?: Screening.leads(job)
+    /** Spectrum and sound results stay with their own sweep, since each has its own outside reference. */
+    private val sdrs = project?.parts?.map { project.label(it) to it.job.sdr } ?: listOf("" to job.sdr)
+    private fun of(name: String) = if (name.isEmpty()) "" else ": ${esc(name)}"
     private val leadMacs = leads.filter { it.priority != Priority.LOW }.flatMap { it.macs }.toSet()
     private fun mark(l: Lead) = job.marks[l.key] ?: Mark()
 
@@ -28,16 +37,21 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     private val openMain = open.filter { it.priority != Priority.LOW }
     private val wifiSpans = job.captures.filter { it.wifi }
     private val btSpans = job.captures.filter { it.bt }
-    private val sdrUsed = SdrResults.RECEIVERS.filter { job.sdr.of(it).used }
-    private val sound = job.sdr.sound
-    /** The ultrasound section comes only with a check, so other reports keep their numbering. */
-    private val shift = if (sound.used) 1 else 0
+    private val monitor = wifiSpans.any { !it.phone }
+    private val phone = job.captures.any { it.phone }
+    private val sdrUsed = SdrResults.RECEIVERS.filter { r -> sdrs.any { it.second.of(r).used } }
+    private val sounds = sdrs.filter { it.second.sound.used }.map { it.first to it.second.sound }
+    /** The ultrasound section comes only with a check, so other reports keep their numbering. A project adds what changed. */
+    private val shift = (if (sounds.isNotEmpty()) 1 else 0) + if (project != null) 1 else 0
     private val outside = job.captures.any { it.phase == Phase.BASELINE }
     private val roomDone = job.captures.any { it.phase == Phase.ROOM }
 
     private fun at(t: Long, p: String): String = DateTimeFormatter.ofPattern(p, Locale.US).withZone(zone).format(Instant.ofEpochMilli(t))
-    private val day = at(job.captures.firstOrNull()?.start ?: job.createdAt, "d MMMM yyyy")
-    private fun time(t: Long) = at(t, "HH:mm")
+    private val firstDay = at(job.captures.firstOrNull()?.start ?: job.createdAt, "d MMMM yyyy")
+    private val lastDay = at(job.captures.lastOrNull()?.start ?: job.createdAt, "d MMMM yyyy")
+    private val days = firstDay != lastDay
+    private val day = if (project != null && days) "$firstDay to $lastDay" else firstDay
+    private fun time(t: Long) = at(t, if (project != null && days) "d MMM HH:mm" else "HH:mm")
     private fun n(count: Int, one: String, many: String = one + "s") = "$count ${if (count == 1) one else many}"
     private fun list(items: List<String>): String = if (items.size < 2) items.joinToString() else items.dropLast(1).joinToString() + " and " + items.last()
 
@@ -52,7 +66,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     fun html(): String = buildString {
-        val title = "TSCM Technical Report: ${job.title}, $day"
+        val title = "TSCM ${if (project == null) "Technical" else "Project"} Report: ${job.title}, $day"
         append("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>${esc(title)}</title><style>$CSS</style></head><body>")
         if (job.demo) append("<p class=\"demo\">DEMONSTRATION. Every signal in this report is made up.</p>")
         append("<h1>${esc(title)}</h1><p class=\"lead-line\">BLUF: ${esc(bottomLine())} See the scope disclaimer in section 1.1.</p>")
@@ -62,6 +76,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         rf()
         bluetooth()
         ultrasound()
+        changes()
         correlation()
         ruledOut()
         gaps()
@@ -73,18 +88,19 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     private fun StringBuilder.summary() {
         append("<h2>1. Bottom Line Up Front (BLUF)</h2><p><b>${esc(bottomLine())}</b></p>")
         val used = buildList {
-            if (wifiSpans.isNotEmpty()) add("passive Wi-Fi in monitor mode")
-            if (btSpans.isNotEmpty()) add("passive Bluetooth LE")
+            if (monitor) add("passive Wi-Fi in monitor mode")
+            if (phone) add("Wi-Fi and Bluetooth as a phone hears them")
+            if (btSpans.any { !it.phone }) add("passive Bluetooth LE")
             if (job.lan.isNotEmpty()) add("a scan of the client's network")
             sdrUsed.forEach { add("radio spectrum from ${SdrResults.rangeFor(it)}") }
-            if (sound.used) add("sound above hearing, with a microphone")
+            if (sounds.isNotEmpty()) add("sound above hearing, with a microphone")
         }
-        if (used.isNotEmpty()) append("<p>The survey of ${esc(job.title)} on $day covered ${esc(list(used))}.")
+        if (used.isNotEmpty()) append("<p>The survey of ${esc(job.title)}${if (project == null) " on $day" else ", ${n(project.parts.size, "sweep")} on $day,"} covered ${esc(list(used))}.")
         else append("<p>Nothing has been captured.")
         if (job.operator.isNotBlank()) append(" Operator: ${esc(job.operator)}.")
         append("</p>")
         val clients = job.stations.values.count { s -> s.bssid?.let { job.aps[it] }?.let(job::isClient) == true }
-        append("<p>The captures recorded ${n(job.aps.size, "access point")}, ${n(job.stations.size, "Wi-Fi client device")}" + (if (job.clientNetworks.isNotEmpty()) " ($clients connected to the client's networks)" else "") + ", ${n(job.ble.size, "Bluetooth LE address", "Bluetooth LE addresses")} and ${n(sdrUsed.sumOf { confirmed(it).size }, "radio signal")}." + (if (job.lan.isEmpty()) "" else " The network scan found ${n(job.lan.sumOf { it.hosts.size }, "device")}.") + "</p>")
+        append("<p>The captures recorded ${n(job.aps.size, "access point")}, ${n(job.stations.size, "Wi-Fi client device")}" + (if (job.clientNetworks.isNotEmpty()) " ($clients connected to the client's networks)" else "") + ", ${n(job.ble.size, "Bluetooth LE address", "Bluetooth LE addresses")} and ${n(sdrUsed.sumOf { confirmed(it).size }, "radio signal")}${if (project == null) "" else " in all"}." + (if (job.lan.isEmpty()) "" else " The network scan found ${n(job.lan.sumOf { it.hosts.size }, "device")}.") + "</p>")
         val rows = Priority.entries.map { p -> val of = leads.filter { it.priority == p }; listOf(p.label, "${of.size}", "${of.count { mark(it).resolution.settled }}", "${of.count { it in open }}", "${of.count { it in threats }}") }
         table(listOf("Screening priority", "Flagged", "Resolved", "Still open", "Suspected device"), rows)
         append("<h3>1.1 Scope disclaimer</h3><p><b>This result applies only to the areas and methods actually covered. It is not a guarantee that the site is free of surveillance devices.</b></p><ul>")
@@ -99,13 +115,74 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         }
         if (skipped.isNotEmpty()) append("<li><b>Not performed:</b> ${esc(list(skipped))}.</li>")
         if (wifiSpans.isEmpty()) append("<li><b>No Wi-Fi capture</b> was taken.</li>")
+        else if (!monitor) append("<li><b>Wi-Fi was captured with a phone only.</b> A phone hears access points, but not the devices using them.</li>")
         if (btSpans.isEmpty()) append("<li><b>No Bluetooth capture</b> was taken.</li>")
         if (sdrUsed.isEmpty()) append("<li><b>No radio spectrum scan</b> was taken. Transmitters other than Wi-Fi and Bluetooth would not be detected.</li>")
-        if (!sound.used) append("<li><b>No ultrasound check</b> was made. Devices that signal with sound above hearing would not be detected.</li>")
+        if (sounds.isEmpty()) append("<li><b>No ultrasound check</b> was made. Devices that signal with sound above hearing would not be detected.</li>")
         if (job.lan.isEmpty()) append("<li><b>The client's network was not scanned.</b> Wired devices on it were not checked.</li>")
         if (!outside) append("<li><b>No outside reference</b> was captured, so signals from inside and outside could not be compared.</li>")
         if (!job.scope.phonesOff) append("<li>Phones on site were not recorded as switched off. Phone signals can hide or resemble a cellular device.</li>")
         append("<li>Results reflect the capture times only. A device that was off or silent then is outside the scope of this survey.</li></ul>")
+        project?.let { sweeps(it) }
+    }
+
+    private fun StringBuilder.sweeps(p: Combined) {
+        append("<h3>1.2 Sweeps in this project</h3>")
+        table(
+            listOf("Date", "Place", "Sweep", "Taken with", "Minutes", "Operator", "Wi-Fi", "Bluetooth", "Radio signals", "Flagged"),
+            p.parts.map { x ->
+                val j = x.job
+                listOf(
+                    at(j.start, "d MMM yyyy HH:mm"), if (x.view.outside) "Outside reference" else x.room, j.title, x.view.source.label, "${(j.captures.sumOf { it.end - it.start } + 30_000) / 60_000}", j.operator,
+                    "${j.aps.size + j.stations.size}", "${j.ble.size}", "${SdrResults.RECEIVERS.sumOf { r -> confirmed(j.sdr, r).size }}", "${x.leads.count { it.priority != Priority.LOW }}",
+                )
+            },
+        )
+        append("<p class=\"small\">Each sweep was screened by itself, against its own outside reference where it has one. A device flagged in several sweeps is one item in section 2.</p>")
+    }
+
+    /** How devices came and went. Only addresses that stay the same can be followed. */
+    private fun StringBuilder.changes() {
+        val p = project ?: return
+        append("<h2>${5 + shift}. Changes between sweeps</h2>")
+        val views = p.parts.map { it.view }
+        val pair = ProjectCompare.suggested(views)
+        if (pair == null) {
+            append("<p>There are not yet two room sweeps to compare.</p>")
+            return
+        }
+        val c = ProjectCompare.between(pair.first, pair.second)
+        fun name(v: SweepView) = "${v.room.ifEmpty { v.name }}, ${at(v.start, "d MMM yyyy HH:mm")}"
+        append("<h3>${5 + shift}.1 Latest sweep and the one before it</h3><p><b>${esc(name(c.later))}</b> compared with <b>${esc(name(c.earlier))}</b>: ${n(c.new.size, "new device")}, ${c.gone.size} no longer heard, ${c.both.count { it.stronger }} clearly stronger (${ProjectCompare.STRONGER_DB} dB or more).</p>")
+        val moved = c.new.map { "New" to it } + c.both.filter { it.stronger }.map { "Stronger" to it } + c.gone.map { "Not heard" to it }
+        if (moved.isNotEmpty()) table(
+            listOf("Change", "Device", "Name", "Maker", "Before", "Now", "Flagged"),
+            moved.take(ROWS).map { (what, x) -> listOf(what, x.device.mac, x.device.name.ifEmpty { x.device.kind.label }, x.device.maker, db(x.before?.level), db(x.after?.level), if (x.device.flag) "\u2691" else "") },
+        )
+        if (moved.size > ROWS) append("<p class=\"small\">The other ${moved.size - ROWS} are in changes.csv.</p>")
+        for (s in c.signals) if (s.new.isNotEmpty() || s.gone.isNotEmpty()) {
+            append("<p><b>Radio signals, ${SdrResults.rangeFor(s.receiver)}.</b> New: ${esc(s.new.take(30).joinToString { "${it.mhz} MHz" }.ifEmpty { "none" })}${if (s.new.size > 30) " and ${s.new.size - 30} more" else ""}. No longer heard: ${esc(s.gone.take(30).joinToString { "${it.mhz} MHz" }.ifEmpty { "none" })}${if (s.gone.size > 30) " and ${s.gone.size - 30} more" else ""}.</p>")
+        }
+        if (c.changing.first + c.changing.second > 0) append("<p class=\"small\">Addresses that change cannot be followed: ${c.changing.first} before and ${c.changing.second} now, left out here.</p>")
+        for (l in c.limits) append("<p class=\"small\">${esc(l)}</p>")
+        ProjectCompare.timelines(views).forEachIndexed { i, t ->
+            // A long project shows its latest visits. The file has them all.
+            val from = (t.sweeps.size - COLUMNS).coerceAtLeast(0)
+            val rows = t.rows.filter { r -> r.device.flag || r.heard.count { it != null } > 1 || t.repeated && r.trend == ProjectCompare.Trend.NEW }
+            append("<h3>${5 + shift}.${i + 2} ${if (t.repeated) "${esc(t.room)} over time" else "Devices heard in more than one sweep"}</h3>")
+            if (rows.isEmpty()) {
+                append("<p>No device with a fixed address was heard more than once.</p>")
+                return@forEachIndexed
+            }
+            append("<p>Strongest signal in each sweep, dBm. A dash means it was not heard, and a blank that the sweep did not listen for it.</p>")
+            table(
+                listOf("Device", "Name") + t.sweeps.drop(from).map { if (t.repeated) at(it.start, "d MMM HH:mm") else "${it.room.ifEmpty { it.name }}, ${at(it.start, "d MMM")}" } + if (t.repeated) listOf("Trend") else emptyList(),
+                rows.take(ROWS).map { r ->
+                    listOf(r.device.mac, (if (r.device.flag) "\u2691 " else "") + r.device.title) + r.heard.drop(from).mapIndexed { k, h -> if (h != null) h.level?.toString() ?: "heard" else if (r.device.kind in t.sweeps[from + k].kinds) "\u2013" else "" } + if (t.repeated) listOf(r.trend.label) else emptyList()
+                },
+            )
+            if (rows.size > ROWS || from > 0) append("<p class=\"small\">All devices and sweeps are in over_time.csv.</p>")
+        }
     }
 
     private fun StringBuilder.items() {
@@ -133,7 +210,8 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     private fun StringBuilder.air() {
-        append("<p><b>Method.</b> The Wi-Fi card was put in monitor mode. It listened without joining any network or transmitting, moving through the channels it supports. Message content was discarded before it reached the survey software. A device's maker comes from the IEEE address registry. Devices using a changing (randomized) address cannot be traced to a maker.</p>")
+        if (phone) append("<p><b>Phone sweeps.</b> The phone listed the access points it could hear with its own Wi-Fi scan. It cannot hear the devices using them.</p>")
+        if (monitor) append("<p><b>Method.</b> The Wi-Fi card was put in monitor mode. It listened without joining any network or transmitting, moving through the channels it supports. Message content was discarded before it reached the survey software. A device's maker comes from the IEEE address registry. Devices using a changing (randomized) address cannot be traced to a maker.</p>")
         append("<p>Captured: ${esc(spans(wifiSpans))}.</p>")
         append("<h3>3.1 Access points</h3><figure>${Charts.accessPoints(job, leadMacs)}<figcaption>Access points by strongest signal, dBm. ${LEGEND}</figcaption></figure>")
         table(
@@ -204,8 +282,10 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         append("<p class=\"small\">The survey laptop itself (${esc(job.ownMacs.joinToString())}) is left out.</p>")
     }
 
-    private fun confirmed(r: com.redonecollective.sitr.domain.ReceiverSource): List<SdrSweep.Detection> =
-        job.sdr.of(r).let { got -> job.sdr.compared(r).filter { it.hits >= if (got.sweeps >= 2) 2 else 1 } }
+    private fun confirmed(sdr: SdrResults, r: ReceiverSource): List<SdrSweep.Detection> =
+        sdr.of(r).let { got -> sdr.compared(r).filter { it.hits >= if (got.sweeps >= 2) 2 else 1 } }
+
+    private fun confirmed(r: ReceiverSource): List<SdrSweep.Detection> = sdrs.flatMap { confirmed(it.second, r) }
 
     private fun StringBuilder.rf() {
         append("<h2>4. RF spectrum analysis</h2>")
@@ -213,12 +293,13 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
             append("<p>No radio spectrum scan was taken.</p>")
             return
         }
-        for (r in sdrUsed) {
-            val got = job.sdr.of(r)
-            val rows = confirmed(r).map { it to SdrSweep.classify(it, SdrResults.cfgFor(r).spurHz) }
+        for ((sweep, sdr) in sdrs) for (r in SdrResults.RECEIVERS) {
+            val got = sdr.of(r)
+            if (!got.used) continue
+            val rows = confirmed(sdr, r).map { it to SdrSweep.classify(it, SdrResults.cfgFor(r).spurHz) }
             val flagged = rows.filter { SdrSweep.isPriority(it.second) }
-            append("<h3>${SdrResults.rangeFor(r)}</h3><p><b>Method.</b> A software-defined radio (${esc(got.tuner.ifEmpty { "receiver" })}), receive only, stepped through ${esc(got.preset.label.lowercase())} ${n(got.sweeps, "time")}. Signals at least 10 dB above the local noise" + (if (got.sweeps >= 2) " and heard in two or more scans" else "") + " are listed. " + (if (got.baseline != null) "They were compared with ${n(got.baseline!!.size, "signal")} heard in the outside reference." else "No outside reference was taken, so a signal may come from outside.") + "</p>")
-            append("<figure>${Charts.spectrum(job.sdr, r, flagged.map { it.first.hz })}<figcaption>Strongest level at each frequency in the last full scan, relative dB.</figcaption></figure>")
+            append("<h3>${SdrResults.rangeFor(r)}${of(sweep)}</h3><p><b>Method.</b> A software-defined radio (${esc(got.tuner.ifEmpty { "receiver" })}), receive only, stepped through ${esc(got.preset.label.lowercase())} ${n(got.sweeps, "time")}. Signals at least 10 dB above the local noise" + (if (got.sweeps >= 2) " and heard in two or more scans" else "") + " are listed. " + (if (got.baseline != null) "They were compared with ${n(got.baseline!!.size, "signal")} heard in the outside reference." else "No outside reference was taken, so a signal may come from outside.") + "</p>")
+            append("<figure>${Charts.spectrum(sdr, r, flagged.map { it.first.hz })}<figcaption>Strongest level at each frequency in the last full scan, relative dB.</figcaption></figure>")
             val shown = rows.filterNot { it.second.spur }.sortedByDescending { it.second.score }.take(60).sortedBy { it.first.hz }
             table(
                 listOf("MHz", "Width kHz", "Over noise", "Band", "Outside", "Assessment"),
@@ -235,12 +316,18 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
             append("<p>No Bluetooth capture was taken.</p>")
             return
         }
-        append("<p><b>Method.</b> The laptop's Bluetooth adapter listened for Bluetooth LE advertisements without answering or asking for more. Many devices change address every few minutes, so one device can appear more than once. Devices that do not advertise, such as headphones already in use, are not heard. Captured: ${esc(spans(btSpans))}.</p>")
-        append("<figure>${Charts.bluetooth(job, leads)}<figcaption>Each dot is one Bluetooth address. Dots to the right stayed longest. Red = flagged.</figcaption></figure>")
-        val marked = leads.filter { it.source == "Bluetooth" && it.priority != Priority.LOW }.flatMap { l -> l.macs.mapNotNull { job.ble[it] } }.take(8)
+        if (phone) append("<p><b>Phone sweeps.</b> The phone's own Bluetooth scan was used.</p>")
+        if (btSpans.any { !it.phone }) append("<p><b>Method.</b> The laptop's Bluetooth adapter listened for Bluetooth LE advertisements without answering or asking for more.</p>")
+        append("<p>Many devices change address every few minutes, so one device can appear more than once. Devices that do not advertise, such as headphones already in use, are not heard. Captured: ${esc(spans(btSpans))}.</p>")
+        // Weeks between sweeps would squeeze every dot to one side, so a project draws its latest one.
+        val last = project?.parts?.lastOrNull { p -> p.job.captures.any { it.bt } }
+        val scene = last?.job ?: job
+        val heard = scene.captures.filter { it.bt }
+        append("<figure>${Charts.bluetooth(scene, last?.leads ?: leads)}<figcaption>${if (last == null) "" else "Latest sweep, ${esc(project!!.label(last))}. "}Each dot is one Bluetooth address. Dots to the right stayed longest. Red = flagged.</figcaption></figure>")
+        val marked = (last?.leads ?: leads).filter { it.source == "Bluetooth" && it.priority != Priority.LOW }.flatMap { l -> l.macs.mapNotNull { scene.ble[it] } }.filter { project == null || it.history.isNotEmpty() }.take(8)
         if (marked.isNotEmpty()) {
-            val from = btSpans.minOf { it.start }
-            val to = btSpans.maxOf { it.end }
+            val from = heard.minOf { it.start }
+            val to = heard.maxOf { it.end }
             append("<h3>Signal over time for flagged devices</h3>")
             for (d in marked) append("<figure class=\"slim\"><figcaption><b>${esc(d.mac)}</b> ${esc(d.name.ifEmpty { d.type })}</figcaption>${Charts.history(d.history, from, to)}</figure>")
             append("<p class=\"small\">dBm, from ${time(from)} to ${time(to)}.</p>")
@@ -259,8 +346,16 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     private fun StringBuilder.ultrasound() {
-        if (!sound.used) return
-        append("<h2>6. Ultrasonic sound</h2><p><b>Method.</b> A microphone (${esc(sound.mic)}) listened for ${SoundResults.duration(sound.seconds)} for tones and noise above ${Ultrasound.LOW_HZ / 1000} kHz, higher than people normally hear. ${esc(sound.reach())} ")
+        if (sounds.isEmpty()) return
+        append("<h2>6. Ultrasonic sound</h2>")
+        for ((sweep, sound) in sounds) {
+            if (sweep.isNotEmpty()) append("<h3>${esc(sweep)}</h3>")
+            heard(sound)
+        }
+    }
+
+    private fun StringBuilder.heard(sound: SoundResults) {
+        append("<p><b>Method.</b> A microphone (${esc(sound.mic)}) listened for ${SoundResults.duration(sound.seconds)} for tones and noise above ${Ultrasound.LOW_HZ / 1000} kHz, higher than people normally hear. ${esc(sound.reach())} ")
         append(if (sound.baseline == null) "No outside reference was taken." else "Results were compared with ${SoundResults.duration(sound.baselineSeconds)} of listening outside.")
         append(" ${esc(SoundResults.LIMITS)}</p>")
         if (sound.raw.isEmpty()) {
@@ -316,9 +411,9 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
 
     private fun StringBuilder.gaps() {
         append("<h2>${8 + shift}. Gaps and data-handling notes</h2><ul>")
-        val gaps = quiet(btSpans)
+        val gaps = quiet { it.bt }
         for ((a, b) in gaps) append("<li>No Bluetooth capture from ${time(a)} to ${time(b)}.</li>")
-        for ((a, b) in quiet(wifiSpans)) append("<li>No Wi-Fi capture from ${time(a)} to ${time(b)}.</li>")
+        for ((a, b) in quiet { it.wifi }) append("<li>No Wi-Fi capture from ${time(a)} to ${time(b)}.</li>")
         if (job.captures.any { it.phase == Phase.ROOM && it.zone.isBlank() }) append("<li>Some captures were recorded without a room name.</li>")
         if (job.clientNetworks.isEmpty()) append("<li>No client network was named, so client and neighbouring equipment are not told apart.</li>")
         append("<li>The Wi-Fi card hears one channel at a time. A device that transmitted only briefly on another channel can be missed.</li>")
@@ -327,6 +422,8 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     /** Breaks of five minutes or more between captures. */
+    private fun quiet(which: (CaptureSpan) -> Boolean): List<Pair<Long, Long>> = (project?.parts?.map { it.job } ?: listOf(job)).flatMap { quiet(it.captures.filter(which)) }
+
     private fun quiet(spans: List<CaptureSpan>): List<Pair<Long, Long>> =
         spans.sortedBy { it.start }.zipWithNext().filter { (a, b) -> b.start - a.end >= 5 * 60_000L }.map { (a, b) -> a.end to b.start }
 
@@ -364,13 +461,33 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         put("wifi_clients.csv", csv(listOf("mac", "maker", "randomized", "connected_bssid", "connected_ssid", "looking_for", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "frames", "signatures"), job.stations.values.map { listOf(it.mac, it.vendor.orEmpty(), "${it.random}", it.bssid.orEmpty(), it.bssid?.let { b -> job.aps[b]?.ssid }.orEmpty(), it.probes.keys.joinToString("; "), db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.frames}", Survey.names(it.signatures).joinToString("; ")) }))
         if (job.lan.isNotEmpty()) put("network.csv", csv(listOf("network", "ip", "mac", "maker", "randomized", "name", "services", "open_ports", "camera_like", "why", "router", "scanned"), job.lan.flatMap { n -> n.hosts.map { listOf(n.network, it.ip, it.mac, it.vendor.orEmpty(), "${it.random}", it.name, it.services, it.ports.joinToString(" "), "${it.camera}", it.reasons.joinToString("; "), "${it.gateway}", iso(n.at)) } }))
         put("bluetooth.csv", csv(listOf("mac", "name", "type", "maker", "randomized", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "adverts", "signatures"), job.ble.values.map { listOf(it.mac, it.name, it.type, it.vendor.orEmpty(), "${it.random}", db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.adverts}", Survey.names(it.signatures).joinToString("; ")) }))
-        for ((tag, text) in job.sdr.csvFiles()) put("rf_$tag.csv", text)
-        if (sound.used) put("ultrasound.csv", sound.csv())
+        // Named by number, since sweep names can hold anything. sweeps.csv says which is which.
+        sdrs.forEachIndexed { i, (_, sdr) ->
+            val which = if (project == null) "" else "_sweep${i + 1}"
+            for ((tag, text) in sdr.csvFiles()) put("rf_$tag$which.csv", text)
+            if (sdr.sound.used) put("ultrasound$which.csv", sdr.sound.csv())
+        }
+        val p = project ?: return@buildMap
+        val views = p.parts.map { it.view }
+        put("sweeps.csv", csv(listOf("number", "name", "place", "start", "end", "taken_with", "operator", "outside_reference", "access_points", "wifi_devices", "bluetooth"), p.parts.mapIndexed { i, x -> listOf("${i + 1}", x.job.title, x.room, iso(x.job.start), iso(x.job.end), x.view.source.label, x.job.operator, "${x.view.outside}", "${x.job.aps.size}", "${x.job.stations.size}", "${x.job.ble.size}") }))
+        // One row per device and sweep, which a spreadsheet can turn any way round.
+        put("over_time.csv", csv(listOf("sweep", "place", "start", "kind", "address", "name", "maker", "dbm", "address_changes", "flagged"), views.flatMap { v -> v.heard.map { h -> listOf(v.name, if (v.outside) "outside" else v.room, iso(v.start), h.kind.label, h.mac, h.name, h.maker, db(h.level), "${h.random}", "${h.flag}") } }))
+        ProjectCompare.suggested(views)?.let { (a, b) -> put("changes.csv", changesCsv(ProjectCompare.between(a, b))) }
     }
 
     private fun iso(t: Long) = if (t > 0) at(t, "yyyy-MM-dd'T'HH:mm:ssxxx") else ""
 
     companion object {
+        private const val ROWS = 60
+        private const val COLUMNS = 6
+
+        fun changesCsv(c: ProjectCompare.Between): String = csv(
+            listOf("change", "kind", "address", "name", "maker", "dbm_before", "dbm_now", "flagged", "earlier_sweep", "later_sweep"),
+            (c.new.map { "new" to it } + c.gone.map { "not heard" to it } + c.both.map { (if (it.stronger) "stronger" else if (it.weaker) "weaker" else "same") to it }).map { (what, x) ->
+                listOf(what, x.device.kind.label, x.device.mac, x.device.name, x.device.maker, x.before?.level?.toString().orEmpty(), x.after?.level?.toString().orEmpty(), "${x.device.flag}", c.earlier.name, c.later.name)
+            },
+        )
+
         private val MAC = Regex("[0-9A-F]{2}(:[0-9A-F]{2}){5}")
         private val NUMBER = Regex("-?[0-9.]+")
         private const val LEGEND = "Blue = client network, grey = other, red \u2691 = flagged."
@@ -389,9 +506,10 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         fun browser(): String? = BROWSERS.firstNotNullOfOrNull { Hardware.onPath(it) }
 
         /** Writes the report and its data into [dir]. The PDF needs a Chromium-type browser; without one only the web page is written. */
-        fun write(job: Job, dir: File): File {
+        fun write(job: Job, dir: File): File = write(Report(job), dir)
+
+        fun write(report: Report, dir: File): File {
             dir.mkdirs()
-            val report = Report(job)
             val html = File(dir, "report.html").apply { writeText(report.html()) }
             for ((name, text) in report.files()) File(dir, name).writeText(text)
             val exe = browser() ?: return html

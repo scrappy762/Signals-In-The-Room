@@ -33,7 +33,7 @@ function toast(msg) {
 }
 const act = (path, body) => call(path, body || {}).then((r) => { refresh(); return r; }).catch((e) => toast(e.message));
 
-const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["sound", "Ultrasound"], ["report", "Job and report"]];
+const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["sound", "Ultrasound"], ["report", "Sweep and report"]];
 const RESOLUTIONS = { OPEN: "Not yet resolved", CLEARED: "Found: not malicious", EXPECTED: "Known, expected here", NOT_FOUND: "Could not locate", THREAT: "Found: suspected device" };
 let view = "leads", state = null, home = null, tab = "clusters", wifiTab = "aps", picked = null, drawn = "";
 const sorts = {};
@@ -41,42 +41,190 @@ let mics = { mics: [], missing: "" }, micPick = "";
 let nets = { adapters: [], networks: [] }, permitted = false;
 const setup = { card: "", lan: false, phase: "ROOM", wifi: true, bt: true, sdr: "", preset: "FULL" };
 
-// ---------- jobs ----------
+// ---------- projects and loose sweeps ----------
+
+let project = null, proj = null, projTab = "sweeps", pair = null, compared = null, sharing = null;
 
 async function showHome() {
   home = await call("jobs");
   $("version").textContent = home.version;
   if (home.open) return refresh();
   state = null;
-  $("nav").replaceChildren();
   $("capture").replaceChildren();
   $("detail").hidden = true;
-  const title = el("input", { type: "text", placeholder: "Site or job name", maxLength: 120, id: "title" });
-  const make = (demo) => act("new", { title: title.value || (demo ? "Demo site" : ""), demo }).then(() => (view = "leads"));
-  const hw = home.hardware;
+  $("nav").replaceChildren(
+    el("button", { class: project ? "" : "on", onclick: () => openProject(null) }, "All projects"),
+    ...home.projects.map((p) => el("button", { class: project === p.id ? "on" : "", "aria-current": project === p.id ? "page" : "false", onclick: () => openProject(p.id) }, p.name, el("span", { class: "n" }, p.sweeps || ""))));
+  if (project && home.projects.some((p) => p.id === project)) return showProject();
+  project = null;
+  const title = el("input", { type: "text", placeholder: "Client or site", maxLength: 80, "aria-label": "New project" });
+  const hw = home.hardware, loose = home.jobs.filter((j) => !j.project);
   const missing = [];
   if (!hw.wifi.length) missing.push("No Wi-Fi card was found.");
   if (!hw.bt.length) missing.push("No Bluetooth adapter was found.");
   if (!hw.browser) missing.push("Reports will be web pages only. For PDFs, install Chromium: sudo dnf install chromium");
-  $("main").replaceChildren(
-    el("h1", {}, "Jobs"),
-    el("p", { class: "sub" }, "Each job keeps its captures, your notes and its report together on this laptop."),
-    el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); make(false); } },
-      el("label", { class: "field" }, "New job", el("div", { class: "row" }, el("div", { style: "flex:1;min-width:220px" }, title), el("button", { class: "go" }, "Create job"), el("button", { type: "button", onclick: () => make(true) }, "Try the demo")))),
+  $("main").replaceChildren(...[
+    el("h1", {}, "Projects"),
+    el("p", { class: "sub" }, "A project holds every sweep of one client or site, from this laptop, from a phone or from another operator. Its report is built from all of them."),
+    el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); act("projectnew", { name: title.value }).then((id) => id && openProject(id)); } },
+      el("label", { class: "field" }, "New project", el("div", { class: "row" }, el("div", { style: "flex:1;min-width:220px" }, title), el("button", { class: "go" }, "Create project"))),
+      el("div", { class: "row", style: "margin-top:12px" }, importButton(""), el("button", { type: "button", onclick: () => makeSweep("", "Demo site", true) }, "Try the demo"))),
+    sharePanel(),
     missing.length ? el("p", { class: "warntext" }, missing.join(" ")) : null,
-    home.jobs.length ? el("table", {}, el("tbody", {}, home.jobs.map((j) =>
-      el("tr", { onclick: () => act("open", { id: j.id }) },
+    home.projects.length ? el("table", {}, el("tbody", {}, home.projects.map((p) => el("tr", { onclick: () => openProject(p.id) },
+      el("td", {}, el("button", { class: "plain", style: "color:var(--ink)" }, p.name)),
+      el("td", { class: "dimt num" }, p.sweeps === 1 ? "1 sweep" : `${p.sweeps} sweeps`),
+      el("td", { class: "dimt" }, p.last ? "Last swept " + new Date(p.last).toLocaleDateString() : ""))))) : el("p", { class: "empty" }, "No projects yet."),
+    ...(loose.length ? [
+      el("h2", {}, "Sweeps not in a project"),
+      el("table", {}, el("tbody", {}, loose.map((j) => el("tr", { onclick: () => act("open", { id: j.id }) },
         el("td", {}, el("button", { class: "plain", style: "color:var(--ink)" }, j.title), j.demo ? el("span", { class: "tag" }, "Demo") : null),
         el("td", { class: "dimt" }, new Date(j.created).toLocaleString()),
         el("td", { class: "dimt num" }, `${j.aps} access points, ${j.clients} clients, ${j.ble} Bluetooth`),
-        el("td", {}, el("button", { onclick: (e) => { e.stopPropagation(); sureDelete(e.target, j); } }, "Delete")))))) : el("p", { class: "empty" }, "No jobs yet."),
-  );
+        el("td", {}, el("div", { class: "row", onclick: (e) => e.stopPropagation() },
+          home.projects.length ? mover(j.id, "") : null,
+          j.demo ? null : el("button", { onclick: () => { sharing = { project: "", sweeps: [j.id], name: j.title }; showHome(); } }, "Share"),
+          el("button", { onclick: (e) => sure(e.target, "Delete for good?", () => act("delete", { id: j.id }).then(showHome)) }, "Delete"))))))),
+    ] : []),
+  ].filter(Boolean));
 }
-function sureDelete(button, job) {
-  if (button.dataset.sure) return act("delete", { id: job.id }).then(showHome);
+function openProject(id) { project = id; projTab = "sweeps"; pair = compared = proj = sharing = null; $("main").scrollTop = 0; return showHome().catch((e) => toast(e.message)); }
+function makeSweep(id, title, demo) { return act("new", { title, demo, project: id }).then(() => (view = "leads")); }
+/** A second press on the same button is the go-ahead. */
+function sure(button, ask, then) {
+  if (button.dataset.sure) return then();
   button.dataset.sure = "1";
-  button.textContent = "Delete for good?";
+  button.textContent = ask;
   button.className = "stop";
+}
+function mover(sweep, from) {
+  return el("select", { style: "width:auto", "aria-label": "Move to a project", onchange: (e) => act("projectmove", { sweep, project: e.target.value === "none" ? "" : e.target.value }).then(showHome) },
+    el("option", { value: "", selected: true }, from ? "Move to…" : "Add to project…"), home.projects.filter((p) => p.id !== from).map((p) => el("option", { value: p.id }, p.name)), from ? el("option", { value: "none" }, "Out of the project") : null);
+}
+
+// ---------- files from and for other devices ----------
+
+function importButton(into) {
+  const file = el("input", { type: "file", accept: ".sitr", hidden: true, onchange: async () => {
+    if (!file.files[0]) return;
+    try {
+      const r = await fetch("/api/import/" + into, { method: "POST", headers: { "X-Sitr-Key": key }, body: file.files[0] });
+      const text = await r.text();
+      if (!r.ok) throw new Error(text);
+      imported(JSON.parse(text), into);
+    } catch (e) { toast(e.message); }
+  } });
+  return el("span", {}, file, el("button", { type: "button", onclick: () => file.click() }, "Import sweeps"));
+}
+function imported(r, into) {
+  if (!r.password) {
+    const say = [r.added ? `${r.added} ${r.added === 1 ? "sweep" : "sweeps"} added.` : "", r.updated ? `${r.updated} already here, brought up to date.` : ""].filter(Boolean).join(" ") || "The file has no sweeps.";
+    return openProject(r.project).then(() => toast(say));
+  }
+  const word = el("input", { type: "password", autocomplete: "off" });
+  $("main").replaceChildren(el("h1", {}, "This file has a password"), el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); toast("Opening…"); call("unlock", { project: into, password: word.value }).then((x) => imported(x, into)).catch((x) => toast(x.message)); } },
+    el("label", { class: "field" }, "Password", word), r.wrong ? el("p", { class: "warntext" }, "That password does not open it. Try again, or ask the person who sent it.") : null,
+    el("div", { class: "row", style: "margin-top:12px" }, el("button", { class: "go" }, "Open"), el("button", { type: "button", onclick: () => showHome() }, "Cancel"))));
+  word.focus();
+}
+function sharePanel() {
+  if (!sharing) return null;
+  const s = sharing, word = el("input", { type: "password", autocomplete: "new-password", placeholder: "Leave empty for none" });
+  const notes = el("input", { type: "checkbox", checked: true });
+  const done = s.file;
+  return el("form", { class: "card", onsubmit: async (e) => {
+    e.preventDefault();
+    const b = e.submitter; b.disabled = true; b.textContent = "Saving…";
+    try { s.file = await call("share", { project: s.project, sweeps: s.sweeps, notes: notes.checked, password: word.value }); s.locked = !!word.value; } catch (x) { toast(x.message); }
+    showHome();
+  } },
+    el("b", {}, done ? "File ready" : `Share ${s.name}`),
+    done ? el("p", {}, `Saved as ${s.file}. ` + (s.locked ? "Tell the other person the password some other way than you send the file." : "It has no password, so anyone who gets the file can read it."))
+      : el("p", { class: "sub" }, "Makes one file that SITR on another laptop or phone can import. It holds every address and network name that was heard, the names of the sweeps and rooms, and the client's network names."),
+    done ? null : el("label", { class: "check" }, notes, "Include my name, notes and on-site results"),
+    done ? null : el("label", { class: "field", style: "margin-top:10px;max-width:340px" }, "Password", word),
+    el("div", { class: "row", style: "margin-top:12px" }, done ? el("button", { type: "button", onclick: () => call("downloads", {}) }, "Open folder") : el("button", { class: "go" }, "Save file"), el("button", { type: "button", onclick: () => { sharing = null; showHome(); } }, done ? "Done" : "Cancel")));
+}
+
+// ---------- one project ----------
+
+async function showProject() {
+  const id = project;
+  proj = await call("project/" + id);
+  if (project !== id || state) return;
+  drawProject();
+}
+const PROJECT_TABS = [["sweeps", "Sweeps"], ["leads", "To check"], ["time", "Over time"], ["compare", "Compare two"]];
+function drawProject() {
+  const p = proj, again = () => showProject().catch((e) => toast(e.message));
+  const title = el("input", { type: "text", placeholder: "Room or visit", maxLength: 120, "aria-label": "New sweep" });
+  const bad = p.leads.some((l) => l.resolution === "THREAT"), todo = p.leads.filter((l) => ["OPEN", "NOT_FOUND"].includes(l.resolution) && l.priority !== "LOW").length;
+  $("main").replaceChildren(...[
+    el("h1", {}, p.name),
+    el("div", { class: "card bluf" + (bad ? " bad" : todo ? " open" : "") }, p.bluf),
+    el("div", { class: "row", style: "margin-bottom:14px" },
+      el("button", { class: "go", disabled: !p.sweeps.length, onclick: (e) => { e.target.disabled = true; e.target.textContent = "Building…"; call("projectreport", { project: p.id }).then((name) => { window.open(`/report/project/${p.id}/${name}`, "_blank"); again(); }).catch((x) => { toast(x.message); again(); }); } }, "Build report"),
+      importButton(p.id),
+      p.demo || !p.sweeps.length ? null : el("button", { onclick: () => { sharing = { project: p.id, sweeps: [], name: p.name }; drawProject(); } }, "Share project"),
+      el("button", { onclick: () => call("projectfolder", { project: p.id }).catch((e) => toast(e.message)) }, "Report folder")),
+    sharePanel(),
+    el("div", { class: "tabs" }, PROJECT_TABS.map(([t, name]) => el("button", { class: projTab === t ? "on" : "", onclick: () => { projTab = t; drawProject(); } }, name + (t === "leads" && todo ? ` (${todo})` : "")))),
+    ...(projTab === "sweeps" ? projectSweeps(p, title, again) : projTab === "leads" ? projectLeads(p, again) : projTab === "time" ? projectTime(p) : projectCompare(p)),
+  ].flat().filter(Boolean));
+}
+function projectSweeps(p, title, again) {
+  return [
+    el("form", { class: "card", onsubmit: (e) => { e.preventDefault(); makeSweep(p.id, title.value || new Date().toLocaleDateString(), p.demo); } },
+      el("label", { class: "field" }, "New sweep", el("div", { class: "row" }, el("div", { style: "flex:1;min-width:220px" }, title), el("button", { class: "go" }, "Start sweep")))),
+    p.sweeps.length ? el("p", { class: "sub" }, "Give sweeps of the same place the same name under Place. Then SITR shows what changed there from visit to visit.") : null,
+    p.sweeps.length ? el("table", {}, el("thead", {}, el("tr", {}, ["Sweep", "Place", "Date", "Taken with", "Heard", "Flagged", ""].map((h) => el("th", { style: "cursor:default" }, h)))), el("tbody", {}, p.sweeps.map((s) => el("tr", { onclick: () => act("open", { id: s.id }) },
+      el("td", {}, el("button", { class: "plain", style: "color:var(--ink);white-space:normal;text-align:left" }, s.title)),
+      el("td", { onclick: (e) => e.stopPropagation(), style: "min-width:150px" }, s.outside ? el("span", { class: "dimt" }, "Outside reference") : el("input", { type: "text", value: s.room, placeholder: s.guess || "Not named", maxLength: 60, "aria-label": "Place of " + s.title, onchange: (e) => act("projectroom", { project: p.id, sweep: s.id, room: e.target.value }).then(again) })),
+      el("td", { class: "num" }, new Date(s.start).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }), el("div", { class: "dimt" }, s.captured ? `${s.minutes} min` : "Nothing captured yet")),
+      el("td", {}, s.source, s.operator ? el("div", { class: "dimt" }, s.operator) : null),
+      el("td", { class: "dimt num" }, `${s.wifi} Wi-Fi, ${s.ble} Bluetooth` + (s.rf ? `, ${s.rf} RF` : "")),
+      el("td", { class: "num" }, s.flagged || ""),
+      el("td", {}, el("div", { class: "row", onclick: (e) => e.stopPropagation() }, p.demo ? null : el("button", { onclick: () => { sharing = { project: p.id, sweeps: [s.id], name: s.title }; drawProject(); $("main").scrollTop = 0; } }, "Share"), mover(s.id, p.id), el("button", { onclick: (e) => sure(e.target, "Delete for good?", () => act("delete", { id: s.id }).then(showHome)) }, "Delete"))))))) : el("p", { class: "empty" }, "No sweeps yet. Start one, or import one from a phone or another operator."),
+    el("h2", {}, "Project"),
+    el("div", { class: "row" },
+      el("input", { type: "text", value: p.name, maxLength: 80, style: "max-width:320px", "aria-label": "Project name", onchange: (e) => act("projectname", { project: p.id, name: e.target.value }).then(showHome) }),
+      el("button", { onclick: (e) => sure(e.target, "Remove folder, keep sweeps?", () => act("projectdelete", { project: p.id }).then(() => openProject(null))) }, "Remove folder"),
+      p.sweeps.length ? el("button", { onclick: (e) => sure(e.target, `Delete ${p.sweeps.length === 1 ? "its sweep" : `all ${p.sweeps.length} sweeps`} for good?`, () => act("projectdelete", { project: p.id, sweeps: true }).then(() => openProject(null))) }, "Delete with sweeps") : null),
+  ];
+}
+const projectLeads = (p, again) => [
+  p.leads.length ? el("p", { class: "sub" }, "From every sweep in the project. A device flagged in several sweeps is listed once, and what you record here goes to each of them.") : el("p", { class: "empty" }, "Nothing flagged in any sweep."),
+  ...p.leads.map((l) => leadCard(l, (resolution, note) => act("projectmark", { project: p.id, key: l.key, resolution, note }).then(again))),
+];
+function projectTime(p) {
+  if (!p.timelines.length) return [el("p", { class: "empty" }, "Two room sweeps are needed before there is anything to follow over time.")];
+  const cls = { "New in the latest sweep": "MEDIUM", "Came back": "MEDIUM" };
+  return p.timelines.flatMap((t) => [
+    el("h2", {}, t.repeated ? t.room : "All sweeps"),
+    el("p", { class: "sub" }, (t.repeated ? "" : "No place has been swept twice yet, so this only shows which devices turned up more than once. ") + "Strongest signal in dBm. A dash means not heard, a blank that the sweep did not listen for it. Devices that change their address cannot be followed and are left out."),
+    t.rows.length ? el("div", { style: "overflow-x:auto" }, el("table", {}, el("thead", {}, el("tr", {}, ["Device", "Name", ...t.sweeps.map((s) => (s.name ? s.name + " " : "") + new Date(s.start).toLocaleDateString([], { day: "numeric", month: "short" })), t.repeated ? "" : null].filter((x) => x !== null).map((h) => el("th", { style: "cursor:default;position:static" }, h)))),
+      el("tbody", {}, t.rows.map((r) => el("tr", { style: "cursor:default" }, el("td", { class: "mac" }, r.flag ? el("span", { class: "flagged" }, "⚑ ") : null, r.mac), el("td", {}, r.name || r.maker || r.kind, r.name && r.maker ? el("div", { class: "dimt" }, r.maker) : null), r.levels.map((v) => el("td", { class: "num" + (v === "–" ? " dimt" : "") }, v)), t.repeated ? el("td", {}, el("span", { class: "tag " + (cls[r.trend] || "") }, r.trend)) : null))))) : el("p", { class: "dimt" }, "No device with a fixed address was heard more than once."),
+  ]);
+}
+function projectCompare(p) {
+  const all = p.sweeps.filter((s) => s.captured || s.wifi || s.ble);
+  if (all.length < 2) return [el("p", { class: "empty" }, "Two sweeps are needed to compare.")];
+  pair = pair || [p.earlier || all[1].id, p.later || all[0].id];
+  if (!all.some((s) => s.id === pair[0]) || !all.some((s) => s.id === pair[1])) pair = [all[1].id, all[0].id];
+  const want = pair.join("/");
+  if (!compared || compared.want !== want) call(`compare/${p.id}/${want}`).then((c) => { compared = { ...c, want }; if (project === p.id && projTab === "compare" && !state) drawProject(); }).catch((e) => toast(e.message));
+  const pick = (i, name) => el("label", { class: "field" }, name, el("select", { onchange: (e) => { pair = [...pair]; pair[i] = e.target.value; compared = null; drawProject(); } }, all.map((s) => el("option", { value: s.id, selected: s.id === pair[i] }, `${s.room || s.guess || s.title}${s.outside ? " (outside)" : ""}, ${new Date(s.start).toLocaleDateString()}`))));
+  const c = compared && compared.want === want ? compared : null;
+  const tag = { New: "MEDIUM", Stronger: "MEDIUM" };
+  return [
+    el("div", { class: "grid", style: "margin-bottom:12px" }, pick(0, "Before"), pick(1, "After")),
+    pair[0] === pair[1] ? el("p", { class: "warntext" }, "Pick two different sweeps.") : null,
+    c ? el("p", {}, `${c.new} new, ${c.gone} no longer heard, ${c.both} in both.` + (c.before + c.now ? ` Left out: ${c.before} changing addresses before and ${c.now} after, which cannot be matched.` : "")) : el("p", { class: "dimt" }, "Comparing…"),
+    ...(c ? c.limits.map((l) => el("p", { class: "warntext" }, l)) : []),
+    ...(c ? c.signals.filter((s) => s.new.length || s.gone.length).map((s) => el("div", { class: "card" }, el("b", {}, "Radio signals, " + s.range), el("p", {}, "New: " + (s.new.join("; ") || "none")), el("p", { class: "dimt" }, "No longer heard: " + (s.gone.join("; ") || "none")))) : []),
+    c ? el("table", {}, el("thead", {}, el("tr", {}, ["Change", "Device", "Name", "Maker", "Before", "After"].map((h) => el("th", { style: "cursor:default" }, h)))), el("tbody", {}, c.rows.slice(0, 600).map((r) => el("tr", { style: "cursor:default" },
+      el("td", {}, el("span", { class: "tag " + (tag[r.change] || "") }, r.change)), el("td", { class: "mac" }, r.flag ? el("span", { class: "flagged" }, "⚑ ") : null, r.mac), el("td", {}, r.name || r.kind), el("td", {}, r.maker), el("td", { class: "num" }, r.before ?? ""), el("td", { class: "num" }, r.after ?? ""))))) : null,
+  ];
 }
 
 // ---------- side panel ----------
@@ -84,8 +232,13 @@ function sureDelete(button, job) {
 function side() {
   const open = state.leads.filter((l) => l.resolution === "OPEN" && l.priority !== "LOW").length;
   const count = { leads: open, wifi: state.aps.length + state.clients.length, bluetooth: state.ble.length, spectrum: state.rf.length, sound: state.sound.running ? "listening" : state.sound.tones.length, network: state.scans.reduce((n, s) => n + s.hosts.length, 0) };
-  $("nav").replaceChildren(...VIEWS.map(([id, name]) => el("button", { class: view === id ? "on" : "", "aria-current": view === id ? "page" : "false", onclick: () => { view = id; drawn = ""; $("detail").hidden = true; picked = null; $("main").scrollTop = 0; netAge = 0; render(true); refresh(); } },
+  $("nav").replaceChildren(el("button", { onclick: leave }, state.job.project ? "‹ Back to the project" : "‹ All projects"), ...VIEWS.map(([id, name]) => el("button", { class: view === id ? "on" : "", "aria-current": view === id ? "page" : "false", onclick: () => { view = id; drawn = ""; $("detail").hidden = true; picked = null; $("main").scrollTop = 0; netAge = 0; render(true); refresh(); } },
     name, count[id] ? el("span", { class: "n" + (id === "leads" ? " warn" : "") }, count[id]) : null)));
+}
+/** Closes the sweep and goes back to where it is kept. */
+function leave() {
+  const to = state.job.project || null;
+  call("close", {}).then(() => { state = null; return openProject(to); }).catch((e) => toast(e.message));
 }
 let captureShape = "";
 function capturePanel() {
@@ -158,6 +311,16 @@ const maxCol = { name: "Strongest", cls: "num", get: (r) => r.max, sort: (r) => 
 const outsideCol = { name: "Outside", cls: "num", get: (r) => r.outside, sort: (r) => r.outside ?? -999 };
 const flag = (r) => (r.flag ? el("span", { class: "flagged", title: "To check" }, "⚑ ") : null);
 
+/** One flagged item with the operator's answer to it. */
+function leadCard(l, save, ...more) {
+  const note = el("input", { type: "text", placeholder: "What it was", value: l.note, maxLength: 500, "aria-label": "Note for " + l.id, onchange: (e) => save(sel.value, e.target.value) });
+  const sel = el("select", { "aria-label": "Result for " + l.id, onchange: (e) => save(e.target.value, note.value) }, Object.entries(RESOLUTIONS).map(([v, t]) => el("option", { value: v, selected: v === l.resolution }, t)));
+  return el("div", { class: "lead" + (["CLEARED", "EXPECTED"].includes(l.resolution) ? " done" : "") },
+    el("div", {}, el("span", { class: "tag " + l.priority }, { HIGH: "High", MEDIUM: "Medium", LOW: "Low" }[l.priority]), el("div", { class: "dimt" }, l.source)),
+    el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.signal === "n/a" ? "" : l.source === "RF" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
+    el("div", { class: "act" }, sel, note, more));
+}
+
 const pages = {
   leads() {
     const bad = state.leads.some((l) => l.resolution === "THREAT"), open = state.leads.some((l) => ["OPEN", "NOT_FOUND"].includes(l.resolution) && l.priority !== "LOW");
@@ -166,14 +329,10 @@ const pages = {
       el("div", { class: "card bluf" + (bad ? " bad" : open ? " open" : "") }, state.bluf),
       state.leads.length ? el("p", { class: "sub" }, "Find each item, then record what it was. Your answers become the on-site results in the report.") : el("p", { class: "empty" }, state.job.captures.length ? "Nothing flagged so far." : "Start a capture to see what is around you."),
       ...state.leads.map((l) => {
-        const note = el("input", { type: "text", placeholder: "What it was", value: l.note, maxLength: 500, "aria-label": "Note for " + l.id, onchange: (e) => act("mark", { key: l.key, resolution: sel.value, note: e.target.value }) });
-        const sel = el("select", { "aria-label": "Result for " + l.id, onchange: (e) => act("mark", { key: l.key, resolution: e.target.value, note: note.value }) }, Object.entries(RESOLUTIONS).map(([v, t]) => el("option", { value: v, selected: v === l.resolution }, t)));
         const mac = /^(?:AP|STA|BLE|LAN):((?:[0-9A-F]{2}:){5}[0-9A-F]{2})$/.exec(l.key);
-        return el("div", { class: "lead" + (["CLEARED", "EXPECTED"].includes(l.resolution) ? " done" : "") },
-          el("div", {}, el("span", { class: "tag " + l.priority }, { HIGH: "High", MEDIUM: "Medium", LOW: "Low" }[l.priority]), el("div", { class: "dimt" }, l.source)),
-          el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.signal === "n/a" ? "" : l.source === "RF" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
-          el("div", { class: "act" }, sel, note, mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null,
-            l.rfHz ? el("button", { onclick: () => { view = "spectrum"; drawn = ""; render(true); locate({ receiver: l.key.split(":")[1], hz: String(l.rfHz) }); } }, "Locate") : null));
+        return leadCard(l, (resolution, note) => act("mark", { key: l.key, resolution, note }),
+          mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null,
+          l.rfHz ? el("button", { onclick: () => { view = "spectrum"; drawn = ""; render(true); locate({ receiver: l.key.split(":")[1], hz: String(l.rfHz) }); } }, "Locate") : null);
       }),
     ];
   },
@@ -273,13 +432,13 @@ const pages = {
     const names = [...new Set([...state.aps.map((a) => a.ssid).filter(Boolean), ...j.clientNetworks])].sort((a, b) => a.localeCompare(b));
     const scope = [["wholeSite", "Every room was swept"], ["physical", "Physical search done"], ["thermal", "Thermal inspection done"], ["nljd", "NLJD used"], ["wired", "Wired lines tested"], ["vehicle", "Vehicle inspected"], ["phonesOff", "Phones on site were off"]];
     return [
-      el("h1", {}, "Job and report"),
+      el("h1", {}, "Sweep and report"),
       el("div", { class: "card" }, el("div", { class: "row" },
         el("button", { class: "go", onclick: (e) => { e.target.disabled = true; e.target.textContent = "Building…"; act("report").then((name) => { drawn = ""; render(true); if (name) window.open("/report/" + name, "_blank"); }); } }, "Build report"),
-        el("button", { onclick: () => act("folder") }, "Open report folder"), el("button", { onclick: () => call("close", {}).then(showHome).catch((e) => toast(e.message)) }, "Close job")),
+        el("button", { onclick: () => act("folder") }, "Open report folder"), el("button", { onclick: leave }, "Close sweep")),
         el("p", { class: "meter", style: "margin:10px 0 0" }, state.reportStatus || "Makes a PDF and CSV files of everything heard.")),
       el("div", { class: "grid" },
-        el("label", { class: "field" }, "Site or job name", el("input", { type: "text", value: j.title, maxLength: 120, onchange: put("title") })),
+        el("label", { class: "field" }, "Name of this sweep", el("input", { type: "text", value: j.title, maxLength: 120, onchange: put("title") })),
         el("label", { class: "field" }, "Operator", el("input", { type: "text", value: j.operator, maxLength: 120, onchange: put("operator") }))),
       el("h2", {}, "The client's networks"),
       names.length ? el("div", { class: "grid", style: "gap:6px 14px" }, names.map((n) => el("label", { class: "check" }, el("input", { type: "checkbox", checked: j.clientNetworks.includes(n), onchange: (e) => act("job", { clientNetworks: e.target.checked ? [...state.job.clientNetworks, n] : state.job.clientNetworks.filter((x) => x !== n) }) }), n))) : el("p", { class: "dimt" }, "Networks appear here once a Wi-Fi capture has heard them."),
