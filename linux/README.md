@@ -46,6 +46,10 @@ because this step sends packets.
 - **A second adapter, or a cable:** tick **Also scan** when you start a capture, and both run together.
   **Listen with** picks the adapter that captures. The other one stays on the network.
 
+Linux asks for your password when a capture starts, because monitor mode needs it.
+
+**The laptop has no Wi-Fi internet while a Wi-Fi capture runs.** The connection comes back when you stop.
+
 ### Listen for ultrasound
 
 **Ultrasound** uses the microphone to find sounds too high to hear, from 17 kHz up. It works beside a capture or alone.
@@ -56,10 +60,6 @@ because this step sends packets.
 Laptop microphones usually stop near 20 to 24 kHz. That covers the 18 to 20 kHz band beacons use, but not most motion
 sensors, which need a USB ultrasonic microphone. The app reads the microphone's real rate, estimates where it stops and
 prints that in the report. To check yours, play a 19 kHz tone on a phone at arm's length. No sound is recorded.
-
-Linux asks for your password when a capture starts, because monitor mode needs it.
-
-**The laptop has no Wi-Fi internet while a Wi-Fi capture runs.** The connection comes back when you stop.
 
 ## What it hears
 
