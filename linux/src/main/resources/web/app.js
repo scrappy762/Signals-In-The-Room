@@ -139,7 +139,7 @@ function updateLive() {
     r.wifi && r.wifiQuiet > 20 ? el("div", { class: "warntext" }, `No Wi-Fi heard for ${r.wifiQuiet} s`) : null,
     r.bt ? line("Bluetooth ", el("b", {}, r.btQuiet > 20 ? `quiet for ${r.btQuiet} s` : "listening")) : null,
     state.lan.running ? line("Network scan ", el("b", {}, `${Math.round(state.lan.progress * 100)}%`)) : null,
-    s.running ? line("Spectrum ", el("b", {}, `${Math.round(s.progress * 100)}%`), `, ${s.sweeps} full scans`) : null,
+    s.running ? line("Spectrum ", el("b", {}, `${Math.round(s.progress * 100)}%`), s.paused ? ", paused while locating" : `, ${s.sweeps} full scans`) : null,
   ].filter(Boolean));
   $("problem").textContent = [r.message, s.message].filter(Boolean).join(" ");
 }
@@ -172,7 +172,8 @@ const pages = {
         return el("div", { class: "lead" + (["CLEARED", "EXPECTED"].includes(l.resolution) ? " done" : "") },
           el("div", {}, el("span", { class: "tag " + l.priority }, { HIGH: "High", MEDIUM: "Medium", LOW: "Low" }[l.priority]), el("div", { class: "dimt" }, l.source)),
           el("div", {}, el("h3", {}, l.id), el("p", {}, [l.maker, l.signal === "n/a" ? "" : l.source === "RF" ? l.signal : l.signal + " dBm"].filter(Boolean).join(", ")), el("p", {}, l.why)),
-          el("div", { class: "act" }, sel, note, mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null));
+          el("div", { class: "act" }, sel, note, mac && [state.aps, state.clients, state.ble].some((x) => x.some((d) => d.mac === mac[1])) ? el("button", { onclick: () => pick(mac[1]) }, "Find it") : null,
+            l.rfHz ? el("button", { onclick: () => { view = "spectrum"; drawn = ""; render(true); locate({ receiver: l.key.split(":")[1], hz: String(l.rfHz) }); } }, "Locate") : null));
       }),
     ];
   },
@@ -231,10 +232,14 @@ const pages = {
   ],
   spectrum: () => [
     el("h1", {}, "Spectrum"),
-    el("div", { id: "drawing" }),
+    state.locate.running ? el("div", { id: "locating" }) : null,
+    state.locate.message && !state.locate.running ? el("p", { class: "warntext" }, state.locate.message) : null,
+    state.rf.length ? el("p", { class: "sub" }, "Click a signal on the chart, or Locate in the list, to walk it down by its strength." + (state.sdr.running && !state.sdr.paused ? " The scan pauses meanwhile." : "")) : null,
+    el("div", { id: "drawing", class: "aim", onclick: (e) => aim(e, false), onmousemove: hover, onmouseleave: unhover }),
     state.rf.length ? table("rf", [
       { name: "MHz", cls: "num", get: (r) => r.mhz, sort: (r) => +r.mhz, show: (r) => [r.check ? el("span", { class: "flagged" }, "⚑ ") : null, r.mhz] }, { name: "Over noise", first: true, cls: "num", get: (r) => r.snr, show: (r) => r.snr + " dB" }, { name: "Scans", cls: "num", get: (r) => r.hits },
-      { name: "Vs outside", get: (r) => ({ NEW: "New here", STRONGER: "Stronger here", SAME: "Same", NONE: "" }[r.versus]) }, { name: "Band", get: (r) => r.band }, { name: "Notes", get: (r) => r.notes }], state.rf.map((r) => ({ ...r, last: state.now })))
+      { name: "Vs outside", get: (r) => ({ NEW: "New here", STRONGER: "Stronger here", SAME: "Same", NONE: "" }[r.versus]) }, { name: "Band", get: (r) => r.band }, { name: "Notes", get: (r) => r.notes },
+      { name: "", get: () => "", show: (r) => el("button", { onclick: () => locate({ receiver: r.receiver, hz: String(r.hz) }) }, "Locate") }], state.rf.map((r) => ({ ...r, last: state.now })))
       : el("p", { class: "empty" }, "Pick a spectrum receiver on the left and start a capture. An RTL-SDR or HackRF is needed."),
   ],
   sound() {
@@ -297,10 +302,11 @@ function render(force) {
   // A page being typed in or chosen from is left alone.
   const busy = $("main").contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
   if (!force && (busy || view === "report")) return;
-  const top = $("main").scrollTop, old = $("drawing"), ear = $("soundlive");
+  const top = $("main").scrollTop, old = $("drawing"), ear = $("soundlive"), near = $("locating");
   $("main").replaceChildren(...pages[view]().filter(Boolean));
   if (old && $("drawing") && !force) $("drawing").replaceWith(old);
   if (ear && $("soundlive")) $("soundlive").replaceWith(ear);
+  if (near && $("locating")) $("locating").replaceWith(near);
   $("main").scrollTop = top;
   draw();
 }
@@ -330,6 +336,87 @@ async function hear() {
   } catch (e) { /* The page's own refresh reports a lost connection. */ } finally { hearing = false; }
 }
 setInterval(hear, 250);
+// ---------- locating one signal ----------
+
+/** The frequency under the pointer on a chart that says what it covers. */
+function under(e) {
+  const svg = e.target.closest("svg");
+  if (!svg || !svg.dataset.low) return null;
+  const d = svg.dataset, box = svg.getBoundingClientRect(), scale = svg.viewBox.baseVal.width / box.width, x = (e.clientX - box.left) * scale;
+  const low = +d.low, span = d.high - low, left = +d.left, wide = d.right - left;
+  if (x < left - 6 || x > +d.right + 6) return null;
+  const hz = Math.round(low + Math.min(1, Math.max(0, (x - left) / wide)) * span);
+  return { svg, x, hz, receiver: d.receiver || "", reach: Math.round(12 * scale / wide * span) };
+}
+function aim(e, live) {
+  const at = under(e);
+  if (at) locate({ receiver: at.receiver || heardBy, hz: String(at.hz), reach: String(at.reach), live });
+}
+function locate(what) {
+  if (!what.live) $("main").scrollTop = 0;
+  act("locate", what);
+}
+function unhover() { document.querySelectorAll(".cursor").forEach((x) => x.remove()); }
+function hover(e) {
+  unhover();
+  const at = under(e);
+  if (!at) return;
+  const near = at.receiver ? state.rf.filter((r) => r.receiver === at.receiver && Math.abs(r.hz - at.hz) <= at.reach).sort((a, b) => b.snr - a.snr)[0] : null;
+  const make = (tag, props) => { const x = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const [k, v] of Object.entries(props)) x.setAttribute(k, v); at.svg.append(x); return x; };
+  const right = at.x > at.svg.viewBox.baseVal.width - 220;
+  make("line", { x1: at.x, x2: at.x, y1: 8, y2: at.svg.viewBox.baseVal.height - 40, class: "cursor" });
+  make("text", { x: at.x + (right ? -8 : 8), y: 22, "text-anchor": right ? "end" : "start", class: "cursor strong" }).textContent = near ? `${near.mhz} MHz, ${near.snr} dB` : `${(at.hz / 1e6).toFixed(at.receiver ? 1 : 3)} MHz`;
+}
+
+let nearing = false, heardBy = "", tick = null, beep = sessionStorage.getItem("beep") !== "off", audio = null, nextClick = 0;
+async function nearby() {
+  if (nearing || !state || !state.locate.running || view !== "spectrum") { if (!state || !state.locate.running || view !== "spectrum") tick = null; return; }
+  nearing = true;
+  try {
+    const s = await call("locate"), box = $("locating");
+    if (!box) return;
+    heardBy = s.receiver;
+    tick = s.tick ?? null;
+    if (!$("nearbig")) box.replaceChildren(el("div", { class: "card" },
+      el("div", { class: "row", style: "justify-content:space-between" }, el("b", { id: "nearname" }), el("div", { class: "row" },
+        el("label", { class: "check" }, el("input", { type: "checkbox", checked: beep, onchange: (e) => { beep = e.target.checked; sessionStorage.setItem("beep", beep ? "on" : "off"); } }), "Clicks"),
+        el("button", { class: "stop", onclick: (e) => { e.target.disabled = true; act("locatestop"); } }, "Stop locating"))),
+      el("p", { class: "dimt", id: "nearnotes", style: "margin:2px 0 8px" }),
+      el("div", { class: "row", style: "align-items:baseline;gap:18px" }, el("div", { class: "big" }, el("span", { id: "nearbig" }), el("small", {}, " dB over noise")), el("b", { id: "neartrend" }), el("span", { class: "dimt num", id: "nearbest" })),
+      el("div", { class: "gauge" }, el("i", { id: "nearbar" })),
+      el("div", { id: "nearsvg", class: "aim", onclick: (e) => aim(e, true), onmousemove: hover, onmouseleave: unhover }), el("div", { id: "nearhistory" }), el("p", { class: "sub", id: "nearhint", style: "margin:8px 0 0" })));
+    $("nearname").textContent = s.mhz ? `Locating ${s.mhz} MHz` : s.message || "Starting…";
+    $("nearnotes").textContent = s.notes || "";
+    if (!s.mhz) return;
+    $("nearbig").textContent = s.over || "–";
+    $("nearbar").style.width = Math.min(100, 100 * s.over / s.full) + "%";
+    $("neartrend").textContent = s.overloaded ? "Too strong to measure" : s.found ? s.say : "Nothing found here yet";
+    $("neartrend").className = "trend " + (s.found ? s.trend : "LOST");
+    $("nearbest").textContent = s.best ? `Strongest so far ${s.best}` : "";
+    $("nearhint").textContent = s.overloaded ? "The receiver is at its limit, so the source is probably within arm's reach. Take the antenna off, or search by hand." : s.found ? s.hint : "No signal stands out at this place. It may only transmit now and then. Click a peak on the live view, or wait.";
+    // A cursor being held over the chart is put back by the next move of the mouse.
+    $("nearsvg").innerHTML = s.svg;
+    $("nearhistory").innerHTML = s.history;
+  } catch (e) { /* The page's own refresh reports a lost connection. */ } finally { nearing = false; }
+}
+setInterval(nearby, 200);
+/** Clicks that come faster as the signal gets stronger, so eyes can stay on the room. */
+setInterval(() => {
+  const now = performance.now();
+  if (!tick || !beep) { nextClick = now; return; }
+  if (now < nextClick) return;
+  nextClick = Math.max(nextClick + tick, now);
+  audio = audio || new AudioContext();
+  if (audio.state === "suspended") audio.resume();
+  const tone = audio.createOscillator(), level = audio.createGain(), t = audio.currentTime;
+  tone.frequency.value = 1500;
+  level.gain.setValueAtTime(0.25, t);
+  level.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+  tone.connect(level).connect(audio.destination);
+  tone.start(t);
+  tone.stop(t + 0.04);
+}, 20);
+
 let drawing = false;
 async function draw() {
   const want = view === "clusters" ? tab : ["spectrum", "network"].includes(view) ? view : "";
