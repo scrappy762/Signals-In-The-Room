@@ -164,7 +164,6 @@ import com.redonecollective.sitr.ui.theme.nightIf
 @Composable
 fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
     val state by vm.ui.collectAsStateWithLifecycle()
-    val activation by vm.activation.collectAsStateWithLifecycle()
     val language by vm.language.collectAsStateWithLifecycle()
     val languageRev by LanguageText.revision.collectAsStateWithLifecycle()
     val operatingMode by vm.mode.collectAsStateWithLifecycle()
@@ -193,7 +192,6 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
                     receiver = state.settings.receiver,
                     onReceiver = vm::setReceiver,
                     onChoose = vm::chooseMode,
-                    receiversLocked = !activation.unlocked,
                 )
             } else {
                 SitrShell(state, vm)
@@ -908,11 +906,9 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                     val staticMode = vm.mode.collectAsStateWithLifecycle().value == OperatingMode.STATIC
                     Column(Modifier.fillMaxSize()) {
                         if (state.settings.receiver.isSdr) {
-                            val activationNow by vm.activation.collectAsStateWithLifecycle()
                             RfCapturePanel(
                                 sdr = vm.sdr,
                                 receiver = state.settings.receiver,
-                                locked = !activationNow.unlocked,
                                 onOpenSpectrum = { nav.navigate("sdr") { launchSingleTop = true } },
                             )
                         }
@@ -1000,8 +996,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             }
             composable("filters") { FiltersScreen(state, vm) }
             composable("sdr") {
-                val activationNow by vm.activation.collectAsStateWithLifecycle()
-                SpectrumScreen(vm.sdr, state.settings.receiver, locked = !activationNow.unlocked)
+                SpectrumScreen(vm.sdr, state.settings.receiver)
             }
             composable("net") {
                 NetworkCheckScreen(
