@@ -24,8 +24,5 @@ Third-party material carried over from Fieldwatch:
 
 Added in Signals in the Room:
 
-  ZXing and zxing-android-embedded (QR code scanning for activation),
-  Apache License 2.0.
-
   Inter typeface (app/src/main/res/font), Copyright (c) 2016 The Inter Project
   Authors, SIL Open Font License 1.1 (app/src/main/assets/licenses/Inter-OFL.txt).
