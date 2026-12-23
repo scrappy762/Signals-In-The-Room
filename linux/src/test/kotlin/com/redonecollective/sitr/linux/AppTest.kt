@@ -98,4 +98,18 @@ class AppTest {
         assertFalse(key in page)
         Json.parseToJsonElement(ask(port, "/api/state", here, "X-Sitr-Key: $key").substringAfter("\r\n\r\n"))
     }
+
+    @Test fun `an update closes the old copy unless it is busy`() {
+        val quit = java.util.concurrent.CountDownLatch(1)
+        val app = App(JobStore(File(dir, "jobs")), helper())
+        val s = Server(app) { quit.countDown() }.also { server = it; it.start() }
+        assertFalse(Running.retire(s.url, App.VERSION))
+        assertFalse(Running.retire("", "new"))
+        app.create("Test", demo = true)
+        app.start(Phase.ROOM, "", "demo0", null, "", "FULL")
+        assertFalse(Running.retire(s.url, "new"))
+        app.stop()
+        assertTrue(Running.retire(s.url, "new"))
+        assertTrue(quit.await(2, java.util.concurrent.TimeUnit.SECONDS))
+    }
 }

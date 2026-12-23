@@ -1,8 +1,15 @@
 package com.redonecollective.sitr.linux
 
 import com.redonecollective.sitr.domain.RadioDb
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
 import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URI
 import java.util.concurrent.CountDownLatch
 import kotlin.system.exitProcess
 
@@ -15,7 +22,15 @@ fun main(args: Array<String>) {
     val root = File(base, "sitr")
     val store = JobStore(File(root, "jobs"))
     val door = File(root, "open.html")
-    val lock = RandomAccessFile(File(root, "lock"), "rw").channel.tryLock()
+    val channel = RandomAccessFile(File(root, "lock"), "rw").channel
+    var lock = channel.tryLock()
+    if (lock == null && Running.retire(door.takeIf { it.isFile }?.readText().orEmpty(), App.VERSION)) {
+        val until = System.currentTimeMillis() + 15_000
+        while (lock == null && System.currentTimeMillis() < until) {
+            Thread.sleep(200)
+            lock = channel.tryLock()
+        }
+    }
     if (lock == null) {
         // Already running: bring up another window on it.
         window(door)
@@ -33,9 +48,40 @@ fun main(args: Array<String>) {
     runCatching { java.nio.file.Files.setPosixFilePermissions(door.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
     Runtime.getRuntime().addShutdownHook(Thread { app.shutdown() })
     if ("--no-window" in args) println(server.url)
-    else window(door)?.let { w -> Thread({ w.waitFor(); done.countDown() }, "window").apply { isDaemon = true; start() } }
+    else {
+        val opened = System.nanoTime()
+        val shown = window(door)
+        Thread({
+            shown?.waitFor()
+            // A browser that was already open takes the window over and this process ends at once. Then, as with a
+            // plain browser tab, the page going quiet is the sign that it was closed.
+            if (shown == null || System.nanoTime() - opened < 5_000_000_000L) while (app.busy || server.quietSeconds < 180) Thread.sleep(1_000)
+            done.countDown()
+        }, "window").apply { isDaemon = true; start() }
+    }
     done.await()
     exitProcess(0)
+}
+
+/** The copy of the app that is already running, reached through the address it left in its private file. */
+object Running {
+    /** Asks a copy from before an update to close, so the new version opens. One in the middle of a capture or scan is left alone. */
+    fun retire(door: String, version: String): Boolean = runCatching {
+        val (base, key) = Regex("(http://127\\.0\\.0\\.1:\\d+)/#([0-9a-f]+)").find(door)!!.destructured
+        fun call(path: String, post: Boolean = false): String = (URI("$base/api/$path").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection).run {
+            connectTimeout = 2_000
+            readTimeout = 5_000
+            setRequestProperty("X-Sitr-Key", key)
+            if (post) { requestMethod = "POST"; doOutput = true; outputStream.close() }
+            inputStream.use { it.readBytes().decodeToString() }
+        }
+        if (Json.parseToJsonElement(call("jobs")).jsonObject["version"]?.jsonPrimitive?.content == version) return false
+        val state = Json.parseToJsonElement(call("state")).jsonObject
+        val busy = state["capturing"]?.jsonPrimitive?.booleanOrNull == true || state["lan"]?.jsonObject?.get("running")?.jsonPrimitive?.booleanOrNull == true
+        if (busy) return false
+        call("quit", post = true)
+        true
+    }.getOrDefault(false)
 }
 
 fun loadLookups() = RadioDb.init { App::class.java.getResourceAsStream("/lookups/radiodb.bin") ?: error("lookups missing from this build") }

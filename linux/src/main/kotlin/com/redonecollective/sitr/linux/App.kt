@@ -29,6 +29,8 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     @Volatile private var captureIface = ""
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
     @Volatile private var capturing = false
+    /** A capture or network scan is under way. */
+    val busy: Boolean get() = capturing || lan.state.running
     private var saved: Job? = null
     @Volatile var reportStatus = ""
         private set
