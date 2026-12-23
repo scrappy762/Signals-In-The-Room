@@ -396,6 +396,37 @@ fun DeviceDetailScreen(
                     onRemove = vm::removeSpokenName,
                 )
             }
+            if (!canName) {
+                var friendlyOn by remember(device.key) { mutableStateOf(vm.isFriendly(device.key)) }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(LanguageText.text("ui.mine.label"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Leaves the live list until the app closes. This device changes its Bluetooth " +
+                                    "address, so it can come back as a new one.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        SitrSwitch(
+                            checked = friendlyOn,
+                            onCheckedChange = { on ->
+                                vm.setFriendly(device, on)
+                                friendlyOn = on
+                            },
+                        )
+                    }
+                }
+            }
             if (canName) {
                 var mineOn by remember(device.key) { mutableStateOf(vm.isMine(device.key)) }
                 Surface(

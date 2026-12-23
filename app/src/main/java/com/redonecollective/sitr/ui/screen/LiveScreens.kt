@@ -116,6 +116,7 @@ import com.redonecollective.sitr.domain.RadioKind
 import com.redonecollective.sitr.domain.Sighting
 import com.redonecollective.sitr.domain.SignatureClass
 import com.redonecollective.sitr.ui.ClassGlyphs
+import com.redonecollective.sitr.ui.LiveRowActions
 import com.redonecollective.sitr.ui.RadioClassBadge
 import com.redonecollective.sitr.ui.RadioKindMark
 import com.redonecollective.sitr.domain.StrengthSort
@@ -1719,7 +1720,7 @@ fun DeviceRow(
                     )
                     val attention = vm.hasAttention(device)
                     val observed = vm.hasObserverNote(device)
-                    val mine = vm.isMine(device.key)
+                    val mine = vm.isFriendly(device.key)
                     if (attention || observed || named || alerted || mine || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
@@ -1778,6 +1779,7 @@ fun DeviceRow(
                         )
                     }
                 }
+                LiveRowActions(device, vm.isFriendly(device.key), vm)
             }
             if (!compact && showBar) {
                 Spacer(Modifier.height(4.dp))
@@ -2126,6 +2128,7 @@ private fun TimelineView(
                                 }
                             }
                         }
+                        LiveRowActions(device, vm.isFriendly(device.key), vm)
                     }
                     if (subtitleLine != ListLine.NONE) {
                         val names = device.fleetIds.map { vm.fleetName(it) }
@@ -2145,7 +2148,7 @@ private fun TimelineView(
                     val observed = vm.hasObserverNote(device)
                     val showNames = showFleet && device.fleetIds.isNotEmpty()
                     val alerted = device.key in alertedKeys
-                    val mine = vm.isMine(device.key)
+                    val mine = vm.isFriendly(device.key)
                     if (attention || observed || showNames || alerted || mine || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {

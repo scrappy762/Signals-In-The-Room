@@ -130,7 +130,8 @@ fun FiltersScreen(state: SitrUi, vm: SitrViewModel) {
                             row.forEach { preset ->
                                 PresetChip(
                                     name = preset.name,
-                                    selected = preset.filter == filter,
+                                    // Friendly devices stay hidden across presets, so that switch does not count here.
+                                    selected = preset.filter.copy(hideMine = filter.hideMine) == filter,
                                     onApply = { vm.applyPreset(preset) },
                                     onLongPress = { pendingDelete = preset },
                                     modifier = Modifier.weight(1f),
