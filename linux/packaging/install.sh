@@ -22,10 +22,12 @@ if [ -z "${have_browser:-}" ]; then browser=(chromium); fi
 # The receiver tools are only used with a spectrum receiver, so the app is still installed without them.
 no_sdr() { echo "The RTL-SDR and HackRF tools were not installed. Everything else will work."; }
 no_mic() { echo "The sound tools were not installed. Everything but the ultrasound check will work."; }
+no_ai() { echo "The Vulkan loader was not installed, so writing with AI will not work. Everything else does."; }
 if command -v dnf >/dev/null; then
   dnf install -y iw iproute polkit python3 "${browser[@]}"
   dnf install -y rtl-sdr hackrf || no_sdr
   dnf install -y alsa-utils || no_mic
+  dnf install -y vulkan-loader || no_ai
 elif command -v apt-get >/dev/null; then
   apt-get update
   apt-get install -y iw iproute2 polkitd pkexec python3
@@ -34,8 +36,9 @@ elif command -v apt-get >/dev/null; then
   fi
   apt-get install -y rtl-sdr hackrf || no_sdr
   apt-get install -y alsa-utils || no_mic
+  apt-get install -y libvulkan1 || no_ai
 else
-  echo "This is neither Fedora nor Debian. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver and alsa-utils for the ultrasound check."
+  echo "This is neither Fedora nor Debian. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver and alsa-utils for the ultrasound check and the Vulkan loader for writing with AI."
 fi
 
 rm -rf /opt/sitr.new
