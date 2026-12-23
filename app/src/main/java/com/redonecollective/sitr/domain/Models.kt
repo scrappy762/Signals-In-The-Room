@@ -56,7 +56,7 @@ internal object RadioKindSerializer : KSerializer<RadioKind> {
 
 /**
  * Which receiver the operator is sweeping with. Labels use frequency ranges, not product names.
- * The phone's own radios keep scanning whichever is picked. [NETWORK] is the active Network Check.
+ * The phone's own radios keep scanning whichever is picked. [NETWORK] is the active Network Check. [MICROPHONE] is the ultrasound check.
  */
 @Serializable
 enum class ReceiverSource {
@@ -64,6 +64,7 @@ enum class ReceiverSource {
     SDR_24M_1_7G,
     SDR_1M_6G,
     NETWORK,
+    MICROPHONE,
     ;
 
     fun label(): String = when (this) {
@@ -71,6 +72,7 @@ enum class ReceiverSource {
         SDR_24M_1_7G -> "External SDR \u00b7 24 MHz \u2013 1.7 GHz"
         SDR_1M_6G -> "External SDR \u00b7 1 MHz \u2013 6 GHz"
         NETWORK -> "Network Check \u00b7 devices on joined Wi-Fi"
+        MICROPHONE -> "Ultrasound \u00b7 sound above 17 kHz"
     }
 
     fun detail(): String = when (this) {
@@ -78,6 +80,7 @@ enum class ReceiverSource {
         SDR_24M_1_7G -> "USB receiver covering 24 MHz to 1.7 GHz: VHF/UHF bugs, body wires, 433/915 MHz devices, L-band video. Needs the free Rtl-sdr driver app. Phone Wi-Fi/Bluetooth keeps scanning too."
         SDR_1M_6G -> "USB receiver covering 1 MHz to 6 GHz: HF through 2.4 and 5.8 GHz video, plus everything in between. Plugs straight into USB, no driver app. Use a powered USB-C OTG hub: it draws about 500 mA."
         NETWORK -> "Join the site's Wi-Fi (hotel, office), then list the devices on that network and flag camera-like ones. Active check: sends discovery requests on the network. Use only on networks you are allowed to use."
+        MICROPHONE -> "Uses the microphone to find sounds too high to hear, such as tracking beacons and motion sensors, and to walk to where they come from. A built-in microphone usually reaches 20 to 24 kHz. A USB ultrasonic microphone reaches higher. No sound is recorded."
     }
 
     /** Settings list summary. */
@@ -86,6 +89,7 @@ enum class ReceiverSource {
         SDR_24M_1_7G -> "SDR 24 MHz\u20131.7 GHz"
         SDR_1M_6G -> "SDR 1 MHz\u20136 GHz"
         NETWORK -> "Network Check"
+        MICROPHONE -> "Ultrasound"
     }
 
     /** Scans in this build. */
@@ -96,7 +100,7 @@ enum class ReceiverSource {
         PHONE -> null
         SDR_24M_1_7G -> TscmFrequencyPlan.Sdr.RANGE_24M_1_7G
         SDR_1M_6G -> TscmFrequencyPlan.Sdr.RANGE_1M_6G
-        NETWORK -> null
+        NETWORK, MICROPHONE -> null
     }
 
     /** An external SDR choice (opens Spectrum from the header). */

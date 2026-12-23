@@ -46,6 +46,17 @@ because this step sends packets.
 - **A second adapter, or a cable:** tick **Also scan** when you start a capture, and both run together.
   **Listen with** picks the adapter that captures. The other one stays on the network.
 
+### Listen for ultrasound
+
+**Ultrasound** uses the microphone to find sounds too high to hear, from 17 kHz up. It works beside a capture or alone.
+
+1. Listen **Outside** for a minute, then **In the room**. Sounds that are new or stronger in the room go on **To check**.
+2. Press **Find it** on a sound, turn slowly, and walk the way the number rises.
+
+Laptop microphones usually stop near 20 to 24 kHz. That covers the 18 to 20 kHz band beacons use, but not most motion
+sensors, which need a USB ultrasonic microphone. The app reads the microphone's real rate, estimates where it stops and
+prints that in the report. To check yours, play a 19 kHz tone on a phone at arm's length. No sound is recorded.
+
 Linux asks for your password when a capture starts, because monitor mode needs it.
 
 **The laptop has no Wi-Fi internet while a Wi-Fi capture runs.** The connection comes back when you stop.
@@ -58,6 +69,7 @@ Linux asks for your password when a capture starts, because monitor mode needs i
 | Laptop Bluetooth | Bluetooth LE advertisements: trackers, phones, wearables, cameras, beacons |
 | RTL-SDR (optional) | 24 MHz to 1.7 GHz |
 | HackRF (optional) | 1 MHz to 6 GHz |
+| Microphone | Sound from 17 kHz to the microphone's limit |
 
 It uses the same signature list, maker lookup and frequency plan as the Android app.
 

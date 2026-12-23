@@ -5,7 +5,7 @@ import kotlin.math.cos
 import kotlin.math.log10
 import kotlin.math.sin
 
-/** Small radix-2 FFT for the external SDR sweep. Pure Kotlin, no native code. */
+/** Small radix-2 FFT for the external SDR sweep and the ultrasound check. Pure Kotlin, no native code. */
 class Fft(val size: Int) {
     init {
         require(size >= 16 && (size and (size - 1)) == 0) { "FFT size must be a power of two" }
@@ -13,6 +13,7 @@ class Fft(val size: Int) {
 
     private val window = FloatArray(size) { i -> (0.5 - 0.5 * cos(2.0 * PI * i / (size - 1))).toFloat() }
     private val windowPower = window.fold(0.0) { acc, w -> acc + w * w }
+    private val toneScale = window.sum().let { (it / 2) * (it / 2) }
     private val cosT = FloatArray(size / 2) { i -> cos(-2.0 * PI * i / size).toFloat() }
     private val sinT = FloatArray(size / 2) { i -> sin(-2.0 * PI * i / size).toFloat() }
     private val bitRev = IntArray(size).also { rev ->
@@ -39,6 +40,30 @@ class Fft(val size: Int) {
                 im[j] = ((iq[p + 1].toInt() and 0xFF) - 127.5f) / 127.5f * window[i]
             }
         }
+        transform()
+        val halfSize = size / 2
+        for (i in 0 until size) {
+            val shifted = (i + halfSize) % size
+            acc[shifted] += (re[i] * re[i] + im[i] * im[i]).toDouble()
+        }
+    }
+
+    /**
+     * Power of one frame of sound, from 0 Hz up to half the sample rate, into [out]. A full-scale tone reads 1.
+     * [stride] steps over the other channels.
+     */
+    fun real(samples: FloatArray, offset: Int, stride: Int, out: FloatArray) {
+        require(out.size == size / 2)
+        for (i in 0 until size) {
+            val j = bitRev[i]
+            re[j] = samples[offset + i * stride] * window[i]
+            im[j] = 0f
+        }
+        transform()
+        for (i in out.indices) out[i] = (re[i] * re[i] + im[i] * im[i]) / toneScale
+    }
+
+    private fun transform() {
         var len = 2
         while (len <= size) {
             val half = len / 2
@@ -62,11 +87,6 @@ class Fft(val size: Int) {
                 start += len
             }
             len = len shl 1
-        }
-        val halfSize = size / 2
-        for (i in 0 until size) {
-            val shifted = (i + halfSize) % size
-            acc[shifted] += (re[i] * re[i] + im[i] * im[i]).toDouble()
         }
     }
 

@@ -3,6 +3,7 @@ package com.redonecollective.sitr.data
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.sdr.SdrReceiverResults
 import com.redonecollective.sitr.domain.sdr.SdrResults
+import com.redonecollective.sitr.domain.sound.SoundResults
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -55,6 +56,12 @@ class SdrStore(private val dir: File, private val scope: CoroutineScope) {
         live = live.with(r, change(live.of(r)))
         dirty = true
         live
+    }
+
+    fun updateSound(change: (SoundResults) -> SoundResults): SoundResults = synchronized(lock) {
+        live = live.copy(sound = change(live.sound))
+        dirty = true
+        live.sound
     }
 
     /** A new sweep is recording. Earlier results stay with their own sweep; baselines carry over. */
@@ -116,7 +123,10 @@ class SdrStore(private val dir: File, private val scope: CoroutineScope) {
         synchronized(lock) {
             // A scan that beat the load keeps what it heard.
             if (saved != null) {
-                live = saved.copy(receivers = saved.receivers + live.receivers.filterValues { it.used })
+                live = saved.copy(
+                    receivers = saved.receivers + live.receivers.filterValues { it.used },
+                    sound = live.sound.takeIf { it.used || it.baseline != null } ?: saved.sound,
+                )
             }
         }
         loaded = true

@@ -3,6 +3,9 @@ package com.redonecollective.sitr.linux
 import com.redonecollective.sitr.domain.SitrDisclaimer
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
+import com.redonecollective.sitr.domain.sound.SoundResults
+import com.redonecollective.sitr.domain.sound.SoundVersus
+import com.redonecollective.sitr.domain.sound.Ultrasound
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -26,6 +29,9 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     private val wifiSpans = job.captures.filter { it.wifi }
     private val btSpans = job.captures.filter { it.bt }
     private val sdrUsed = SdrResults.RECEIVERS.filter { job.sdr.of(it).used }
+    private val sound = job.sdr.sound
+    /** The ultrasound section comes only with a check, so other reports keep their numbering. */
+    private val shift = if (sound.used) 1 else 0
     private val outside = job.captures.any { it.phase == Phase.BASELINE }
     private val roomDone = job.captures.any { it.phase == Phase.ROOM }
 
@@ -55,6 +61,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         wifi()
         rf()
         bluetooth()
+        ultrasound()
         correlation()
         ruledOut()
         gaps()
@@ -70,6 +77,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
             if (btSpans.isNotEmpty()) add("passive Bluetooth LE")
             if (job.lan.isNotEmpty()) add("a scan of the client's network")
             sdrUsed.forEach { add("radio spectrum from ${SdrResults.rangeFor(it)}") }
+            if (sound.used) add("sound above hearing, with a microphone")
         }
         if (used.isNotEmpty()) append("<p>The survey of ${esc(job.title)} on $day covered ${esc(list(used))}.")
         else append("<p>Nothing has been captured.")
@@ -93,6 +101,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         if (wifiSpans.isEmpty()) append("<li><b>No Wi-Fi capture</b> was taken.</li>")
         if (btSpans.isEmpty()) append("<li><b>No Bluetooth capture</b> was taken.</li>")
         if (sdrUsed.isEmpty()) append("<li><b>No radio spectrum scan</b> was taken. Transmitters other than Wi-Fi and Bluetooth would not be detected.</li>")
+        if (!sound.used) append("<li><b>No ultrasound check</b> was made. Devices that signal with sound above hearing would not be detected.</li>")
         if (job.lan.isEmpty()) append("<li><b>The client's network was not scanned.</b> Wired devices on it were not checked.</li>")
         if (!outside) append("<li><b>No outside reference</b> was captured, so signals from inside and outside could not be compared.</li>")
         if (!job.scope.phonesOff) append("<li>Phones on site were not recorded as switched off. Phone signals can hide or resemble a cellular device.</li>")
@@ -249,8 +258,27 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         )
     }
 
+    private fun StringBuilder.ultrasound() {
+        if (!sound.used) return
+        append("<h2>6. Ultrasonic sound</h2><p><b>Method.</b> A microphone (${esc(sound.mic)}) listened for ${SoundResults.duration(sound.seconds)} for tones and noise above ${Ultrasound.LOW_HZ / 1000} kHz, higher than people normally hear. ${esc(sound.reach())} ")
+        append(if (sound.baseline == null) "No outside reference was taken." else "Results were compared with ${SoundResults.duration(sound.baselineSeconds)} of listening outside.")
+        append(" ${esc(SoundResults.LIMITS)}</p>")
+        if (sound.raw.isEmpty()) {
+            append("<p>No ultrasonic sound stood out from the noise.</p>")
+            return
+        }
+        val rows = sound.compared()
+        table(
+            listOf("kHz", "Over noise", "Heard for", "Room", "Outside", "What usually makes it"),
+            rows.take(40).map { (t, v) ->
+                listOf(t.khz + if (t.wide) " (broad)" else "", String.format(Locale.US, "%.0f dB", t.overDb), SoundResults.duration(t.heardSec), t.zones.joinToString(), when (v) { SoundVersus.NEW -> "not heard"; SoundVersus.STRONGER -> "weaker"; SoundVersus.SAME -> "heard"; SoundVersus.NONE -> "" }, t.usual())
+            },
+        )
+        if (rows.size > 40) append("<p class=\"small\">The other ${rows.size - 40} are in the CSV file only.</p>")
+    }
+
     private fun StringBuilder.correlation() {
-        append("<h2>6. Cross-source correlation</h2>")
+        append("<h2>${6 + shift}. Cross-source correlation</h2>")
         val rows = ArrayList<List<String>>()
         for (b in job.ble.values) {
             if (b.random) continue
@@ -271,7 +299,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         a.take(14) == b.take(14) && kotlin.math.abs(a.takeLast(2).toInt(16) - b.takeLast(2).toInt(16)) in 1..2
 
     private fun StringBuilder.ruledOut() {
-        append("<h2>7. Ruled out or explained</h2><ul>")
+        append("<h2>${7 + shift}. Ruled out or explained</h2><ul>")
         for (l in leads.filter { mark(it).resolution.settled }) append("<li>${esc(l.identifier)}: ${mark(l).resolution.label.replaceFirstChar { it.lowercase() }}.${if (mark(l).note.isNotBlank()) " " + esc(mark(l).note) else ""}</li>")
         val away = job.aps.values.filter { !job.isClient(it) && (it.levels.max ?: -127) < -75 }
         if (away.isNotEmpty()) append("<li>${n(away.size, "access point")} weaker than \u221275 dBm and not named as the client's, probably neighbours.</li>")
@@ -287,7 +315,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
     }
 
     private fun StringBuilder.gaps() {
-        append("<h2>8. Gaps and data-handling notes</h2><ul>")
+        append("<h2>${8 + shift}. Gaps and data-handling notes</h2><ul>")
         val gaps = quiet(btSpans)
         for ((a, b) in gaps) append("<li>No Bluetooth capture from ${time(a)} to ${time(b)}.</li>")
         for ((a, b) in quiet(wifiSpans)) append("<li>No Wi-Fi capture from ${time(a)} to ${time(b)}.</li>")
@@ -303,7 +331,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         spans.sortedBy { it.start }.zipWithNext().filter { (a, b) -> b.start - a.end >= 5 * 60_000L }.map { (a, b) -> a.end to b.start }
 
     private fun StringBuilder.conclusion() {
-        append("<h2>9. Conclusion and recommendations</h2><p>${esc(bottomLine())}</p><ol>")
+        append("<h2>${9 + shift}. Conclusion and recommendations</h2><p>${esc(bottomLine())}</p><ol>")
         for (l in threats) append("<li>Leave ${esc(l.identifier)} in place, avoid discussing it in the room, and have it examined by a qualified examiner.</li>")
         if (openMain.isNotEmpty()) append("<li>Locate and identify the ${n(openMain.size, "open item")} in section 2.</li>")
         if (!roomDone || !job.scope.wholeSite) append("<li>Sweep the remaining rooms and areas with the same methods.</li>")
@@ -337,6 +365,7 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         if (job.lan.isNotEmpty()) put("network.csv", csv(listOf("network", "ip", "mac", "maker", "randomized", "name", "services", "open_ports", "camera_like", "why", "router", "scanned"), job.lan.flatMap { n -> n.hosts.map { listOf(n.network, it.ip, it.mac, it.vendor.orEmpty(), "${it.random}", it.name, it.services, it.ports.joinToString(" "), "${it.camera}", it.reasons.joinToString("; "), "${it.gateway}", iso(n.at)) } }))
         put("bluetooth.csv", csv(listOf("mac", "name", "type", "maker", "randomized", "max_dbm_room", "max_dbm_outside", "first_seen", "last_seen", "adverts", "signatures"), job.ble.values.map { listOf(it.mac, it.name, it.type, it.vendor.orEmpty(), "${it.random}", db(it.levels.room), db(it.levels.baseline), iso(it.firstSeen), iso(it.lastSeen), "${it.adverts}", Survey.names(it.signatures).joinToString("; ")) }))
         for ((tag, text) in job.sdr.csvFiles()) put("rf_$tag.csv", text)
+        if (sound.used) put("ultrasound.csv", sound.csv())
     }
 
     private fun iso(t: Long) = if (t > 0) at(t, "yyyy-MM-dd'T'HH:mm:ssxxx") else ""
