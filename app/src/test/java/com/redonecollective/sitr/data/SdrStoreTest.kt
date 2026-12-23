@@ -3,6 +3,7 @@ package com.redonecollective.sitr.data
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
+import com.redonecollective.sitr.domain.sound.SoundPeak
 import kotlinx.coroutines.CoroutineScope
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -45,6 +46,21 @@ class SdrStoreTest {
         assertEquals(printed, again.forSit("a").reportSections())
         assertEquals(first.results().operatorInputs(), again.results().operatorInputs())
         assertEquals(first.results().csvFiles(), again.results().csvFiles())
+    }
+
+    @Test
+    fun ultrasoundStaysWithItsSweepAndKeepsItsBaseline() {
+        fun SdrStore.listen(hz: Int) = updateSound { it.heard(listOf(SoundPeak(hz, -60f, 30f)), 1_000L, 5f, "Mic", 23_000) }
+        val s = store()
+        s.begin("a")
+        s.listen(18_000)
+        s.updateSound { it.asBaseline() }
+        s.listen(19_500)
+        s.begin("b")
+        assertFalse(s.results().sound.used)
+        assertEquals(listOf(18_000), s.results().sound.baseline!!.map { it.hz })
+        assertEquals(listOf(19_500), s.forSit("a").sound.raw.map { it.hz })
+        assertEquals(s.results(), store(open = "b").results())
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.redonecollective.sitr.linux
 import com.redonecollective.sitr.domain.SignatureClass
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
+import com.redonecollective.sitr.domain.sound.SoundVersus
 import java.util.Locale
 import kotlin.math.abs
 
@@ -24,7 +25,7 @@ data class Lead(
 /** Picks out what deserves a closer look. A lead is a reason to check, never an identification. */
 object Screening {
     fun leads(job: Job): List<Lead> =
-        (ble(job) + accessPoints(job) + stations(job) + rf(job)).let { it + lan(job, it) }.sortedWith(compareBy({ it.priority }, { it.source }, { it.key }))
+        (ble(job) + accessPoints(job) + stations(job) + rf(job) + sound(job)).let { it + lan(job, it) }.sortedWith(compareBy({ it.priority }, { it.source }, { it.key }))
 
     // ---------- Bluetooth ----------
 
@@ -182,6 +183,27 @@ object Screening {
             )
         }
     }
+
+    // ---------- sound above hearing ----------
+
+    private fun sound(job: Job): List<Lead> {
+        val rows = job.sdr.sound.compared().filter { it.versus != SoundVersus.SAME && it.tone.heardSec >= SOUND_SEC }
+        fun versus(v: SoundVersus) = when (v) {
+            SoundVersus.NEW -> " Not heard outside."
+            SoundVersus.STRONGER -> " Stronger than outside."
+            else -> if (job.sdr.sound.baseline == null) " No outside reference was taken, so it may come from outside." else " The outside microphone could not have heard this high."
+        }
+        // Something that sweeps up and down leaves tones all over, and is one thing to find.
+        if (rows.size > SOUND_MANY) {
+            val best = rows.maxBy { it.tone.overDb }
+            return listOf(Lead("SOUND:many", "Ultrasound", "${rows.minOf { it.tone.hz } / 1000}\u2013${(rows.maxOf { it.tone.hz } + 999) / 1000} kHz (${rows.size} tones)", "", over(best.tone.overDb), "Many tones at once, or one that keeps moving, as pest repellers do. Strongest at ${best.tone.khz} kHz." + versus(best.versus), Priority.MEDIUM))
+        }
+        return rows.map { (t, v) -> Lead("SOUND:${t.hz}", "Ultrasound", "${t.khz} kHz" + if (t.wide) " (broad)" else "", "", over(t.overDb), t.usual() + versus(v), if (t.hz < 18_000) Priority.LOW else Priority.MEDIUM) }
+    }
+
+    private const val SOUND_SEC = 2f
+    private const val SOUND_MANY = 8
+    private fun over(db: Float) = String.format(Locale.US, "%.0f dB over noise", db)
 
     // ---------- shared ----------
 

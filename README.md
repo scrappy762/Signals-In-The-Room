@@ -129,6 +129,7 @@ frequency range.
 | **External SDR · 24 MHz – 1.7 GHz** | RTL-SDR type USB dongles (R820T/R828D) | Free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`) | VHF/UHF bugs, body wires, 315/433/915 MHz devices, L-band video, 850 MHz cellular |
 | **External SDR · 1 MHz – 6 GHz** | HackRF One and compatibles, including PortaPack in HackRF mode | Direct USB, built-in driver | Everything above plus HF, 1.9 GHz DECT, 2.4 and 5.8 GHz video, cellular uplinks |
 | **Network Check · devices on joined Wi-Fi** | None: the phone joins the site's Wi-Fi | The joined Wi-Fi network | Devices on that network, camera-like ones flagged ([details](#network-check)) |
+| **Ultrasound · sound above 17 kHz** | The phone's microphone, or a USB ultrasonic microphone | Built in or USB | Sounds too high to hear, such as tracking beacons and motion sensors ([details](#ultrasound)) |
 
 The phone's Wi-Fi and Bluetooth keep scanning whichever receiver is selected. External receivers are
 used **receive only**: the 1 MHz – 6 GHz receiver is only ever set to receive, with its RF amplifier
@@ -136,6 +137,23 @@ off, and the app contains no transmit code.
 
 Each external receiver keeps its own results during a Sweep. You can scan with one, disconnect, scan
 with the other, and both appear in the same report.
+
+### Ultrasound
+
+Choose **Ultrasound** as the receiver, open it from the header and tap **Start listening**. Android asks for the
+microphone the first time.
+
+1. Listen outside or in the hallway for a minute, then tap **Use as baseline**.
+2. Listen in the room for a few minutes, moving slowly. Sounds are marked NEW or STRONGER against the baseline.
+3. Tap **Find** on a sound, turn slowly, and walk the way the number rises.
+
+- **How high it hears depends on the microphone.** Built-in ones usually stop somewhere from 20 to 24 kHz, which covers the
+  18 to 20 kHz band beacons use. Many motion sensors work at 25 to 40 kHz and need a USB ultrasonic microphone. The app
+  estimates where the microphone stops, shades what it cannot hear and prints the limit in the report.
+- **Check the microphone first.** Play a 19 kHz tone on another phone at arm's length and see that it shows up.
+- **No sound is recorded.** The app keeps frequencies, levels and times. Listening stops when you leave the screen.
+- **A sound is a lead, not a finding.** Most ultrasound is harmless, so it is listed in the report but does not change
+  the operator summary's level.
 
 ### Free, with nothing to activate
 
@@ -261,6 +279,7 @@ include:
   - a spectrum chart with the hottest bug segments shaded and priority signals marked
   - a priority table: frequency, strength above floor, band, why it was flagged, and NEW / STRONGER
   - a likely-innocent summary and the limits
+- **Ultrasonic sound**, when a check was made: each sound with its strength, how long it was heard, and what usually makes it
 
 **Compare (PDF)** puts two Sweeps side by side (for example Baseline against Room) for the phone's
 radios.
@@ -314,6 +333,7 @@ Every exported file starts with `TSCM-Sweep-`:
 | WiGLE format | `TSCM-Sweep-data-wigle-….csv` |
 | SDR signal list | `TSCM-Sweep-sdr-24M-1.7G-….csv`, `TSCM-Sweep-sdr-1M-6G-….csv` |
 | Network Check | `TSCM-Sweep-network-….csv` |
+| Ultrasound | `TSCM-Sweep-ultrasound-….csv` |
 | Map / log / settings | `TSCM-Sweep-map-…`, `TSCM-Sweep-log-…`, `TSCM-Sweep-settings-….json` |
 
 The SDR CSV columns are: `frequency_mhz, peak_db, floor_db, snr_db, width_khz, hits, first_seen,
@@ -600,6 +620,7 @@ Every report begins with this paragraph, followed by the limits above in report 
 app/src/main/java/com/redonecollective/sitr/
   domain/            Models, signatures, cell watch, reports, TscmFrequencyPlan, disclaimer
   domain/sdr/        FFT, sweep planning, peak finding, ranking, RF report model
+  domain/sound/      Ultrasound check, shared with the Linux app
   data/              Stores, PDF writer, offline maps (MBTiles), SDR drivers
                      (RtlTcpClient, HackRfUsb), camera-list import
   radio/             Phone Wi-Fi / Bluetooth / cell / GPS scanning service

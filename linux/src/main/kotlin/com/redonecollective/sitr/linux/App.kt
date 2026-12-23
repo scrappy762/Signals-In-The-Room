@@ -3,6 +3,8 @@ package com.redonecollective.sitr.linux
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
+import com.redonecollective.sitr.domain.sound.SoundResults
+import com.redonecollective.sitr.domain.sound.SoundVersus
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonObjectBuilder
 import kotlinx.serialization.json.JsonPrimitive
@@ -25,12 +27,13 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private val demo = Demo(::current)
     private val sdr = SdrScanner(::current)
     private val lan = LanScanner()
+    private val ear = Listener(::current)
     @Volatile private var lanIface = ""
     @Volatile private var captureIface = ""
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
     @Volatile private var capturing = false
-    /** A capture or network scan is under way. */
-    val busy: Boolean get() = capturing || lan.state.running
+    /** A capture, a network scan or the microphone is on. */
+    val busy: Boolean get() = capturing || lan.state.running || ear.state.running
     private var saved: Job? = null
     @Volatile var reportStatus = ""
         private set
@@ -109,6 +112,59 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private fun idle() {
         if (capturing) throw Refused("Stop the capture first.")
         if (lan.state.running) throw Refused("Wait for the network scan to finish, or stop it.")
+        ear.stop()
+        ear.track(null, false)
+    }
+
+    /** The microphones to choose from. The demo needs none. */
+    fun mics(): JsonObject = buildJsonObject {
+        val demo = survey?.job()?.demo == true
+        putJsonArray("mics") {
+            for (m in if (demo) listOf(Mic("demo", Listener.DEMO_MIC)) else Mics.list()) addJsonObject { put("device", m.device); put("name", m.name) }
+        }
+        put("missing", if (!demo && Hardware.onPath("arecord") == null) Listener.MISSING else "")
+    }
+
+    /** Runs beside a capture or by itself, since the microphone shares nothing with the radios. */
+    @Synchronized
+    fun listen(device: String, phase: Phase, zone: String) {
+        val s = current()
+        if (ear.state.running) throw Refused("The microphone is already listening.")
+        val mic = if (s.job().demo) null else Mics.list().let { all -> all.firstOrNull { it.device == device } ?: all.firstOrNull() }
+            ?: throw Refused(if (Hardware.onPath("arecord") == null) Listener.MISSING else "No microphone was found. Plug one in, or turn on the laptop's own.")
+        val room = zone.trim().take(60)
+        if (phase == Phase.ROOM && room.isNotEmpty()) s.edit { it.copy(zone = room) }
+        ear.start(mic, phase, if (phase == Phase.ROOM) room else "")
+    }
+
+    @Synchronized
+    fun stopListening() {
+        ear.stop()
+        save()
+    }
+
+    fun track(hz: Int?, wide: Boolean) = ear.track(hz, wide)
+
+    @Synchronized
+    fun clearSound(outside: Boolean) {
+        if (ear.state.running) throw Refused("Stop listening first.")
+        current().editSdr { it.copy(sound = if (outside) it.sound.copy(baseline = null, baselineSeconds = 0f, baselineMic = "", baselineTopHz = 0) else it.sound.cleared()) }
+        save()
+    }
+
+    /** The live reading, asked for several times a second while its page is open. */
+    fun sound(): JsonObject = buildJsonObject {
+        val v = ear.sound?.view
+        put("running", ear.state.running)
+        if (v == null) return@buildJsonObject
+        put("seconds", v.seconds.toInt()); put("top", v.topHz); put("silent", v.silent); put("clipped", v.clipped)
+        put("svg", Charts.sound(v, v.track?.hz))
+        v.track?.let { t ->
+            putJsonObject("track") {
+                put("hz", t.hz); put("over", t.overDb); put("best", t.best)
+                put("svg", Charts.soundHistory(t.history))
+            }
+        }
     }
 
     @Synchronized
@@ -211,6 +267,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
 
     fun shutdown() {
         lan.stop()
+        runCatching { ear.stop() }
         runCatching { stop() }
         runCatching { synchronized(this) { save() } }
     }
@@ -306,6 +363,18 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                 for (b in job.ble.values) addJsonObject {
                     put("mac", b.mac); put("name", b.name); put("type", b.type); put("maker", b.vendor.orEmpty()); put("random", b.random); put("flag", b.mac in flagged); put("count", b.adverts)
                     common(b.rssi, b.levels, b.lastSeen, b.signatures)
+                }
+            }
+            putJsonObject("sound") {
+                val got = job.sdr.sound
+                val on = ear.state
+                put("running", on.running); put("mic", on.mic); put("message", on.message); put("phase", on.phase.name); put("zone", on.zone)
+                put("seconds", got.seconds.toInt()); put("baselineSeconds", got.baselineSeconds.toInt()); put("baseline", got.baseline != null); put("reach", if (got.used) got.reach() else "")
+                putJsonArray("tones") {
+                    for ((t, versus) in got.compared()) addJsonObject {
+                        put("hz", t.hz); put("khz", t.khz); put("wide", t.wide); put("over", t.overDb.toInt()); put("sec", SoundResults.duration(t.heardSec)); put("heard", t.heardSec.toInt())
+                        put("versus", versus.name); put("check", versus != SoundVersus.SAME); put("usual", t.usual()); put("zones", t.zones.joinToString()); put("last", t.lastSeen)
+                    }
                 }
             }
             putJsonArray("rf") {

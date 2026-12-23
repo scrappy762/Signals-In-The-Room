@@ -21,9 +21,11 @@ if [ -z "${have_browser:-}" ]; then browser=(chromium); fi
 
 # The receiver tools are only used with a spectrum receiver, so the app is still installed without them.
 no_sdr() { echo "The RTL-SDR and HackRF tools were not installed. Everything else will work."; }
+no_mic() { echo "The sound tools were not installed. Everything but the ultrasound check will work."; }
 if command -v dnf >/dev/null; then
   dnf install -y iw iproute polkit python3 "${browser[@]}"
   dnf install -y rtl-sdr hackrf || no_sdr
+  dnf install -y alsa-utils || no_mic
 elif command -v apt-get >/dev/null; then
   apt-get update
   apt-get install -y iw iproute2 polkitd pkexec python3
@@ -31,8 +33,9 @@ elif command -v apt-get >/dev/null; then
     apt-get install -y chromium || echo "Chromium was not installed. The app will open in your browser, and reports will be web pages, not PDFs."
   fi
   apt-get install -y rtl-sdr hackrf || no_sdr
+  apt-get install -y alsa-utils || no_mic
 else
-  echo "This is neither Fedora nor Debian. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver."
+  echo "This is neither Fedora nor Debian. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver and alsa-utils for the ultrasound check."
 fi
 
 rm -rf /opt/sitr.new

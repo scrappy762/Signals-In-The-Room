@@ -347,6 +347,13 @@ fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit)
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
+        if (selected == ReceiverSource.MICROPHONE) {
+            Text(
+                "Open Ultrasound from the header, then tap Start listening.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        }
         if (selected.isSdr) {
             Text(
                 "Plug the receiver in with a USB-C OTG adapter, then open Spectrum from the header.",

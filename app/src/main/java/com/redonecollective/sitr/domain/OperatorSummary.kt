@@ -1,5 +1,7 @@
 package com.redonecollective.sitr.domain
 
+import com.redonecollective.sitr.domain.sound.SoundResults
+
 /**
  * One-glance operator summary for a sweep: Low, Guarded, Elevated or High, a 0–100 indicator score,
  * the reasons behind it, and the receivers and input sources it was based on.
@@ -54,6 +56,8 @@ object OperatorSummary {
         val notUsed: List<String> = emptyList(),
         /** Devices marked friendly that were heard in the sweep. */
         val friendly: List<FriendlyDevice> = emptyList(),
+        /** The ultrasound check, or null when none was made. Listed as a source, never scored: most ultrasound is harmless. */
+        val sound: SoundResults? = null,
     )
 
     enum class Family(val cap: Int) { SDR(50), NETWORK(45), SIGNATURE(30), OTHER(100) }
@@ -122,6 +126,7 @@ object OperatorSummary {
     /** Client wording for a receiver that was available but not used. */
     private fun plainNotUsed(label: String): String = when {
         label.startsWith("External SDR ") -> "Radio scanner covering ${label.removePrefix("External SDR ")}"
+        label.startsWith("Ultrasound") -> "Listening for sounds too high to hear"
         label.startsWith("Network Check") -> "Check of devices connected to the Wi-Fi network"
         else -> label
     }
@@ -260,6 +265,10 @@ object OperatorSummary {
             sources += "External SDR ${s.rangeLabel}" + (if (s.tuner.isNotBlank()) " (${s.tuner})" else "") +
                 ", ${s.sweeps} sweep${if (s.sweeps == 1) "" else "s"}, " + (if (s.baselineUsed) "baseline compared" else "no baseline")
         }
+        inp.sound?.let {
+            sources += "Ultrasound check with ${it.mic.ifBlank { "the microphone" }}, ${SoundResults.duration(it.seconds)}, ${it.raw.size} sound${if (it.raw.size == 1) "" else "s"} found, " +
+                (if (it.baseline != null) "baseline compared" else "no baseline")
+        }
         inp.net?.let { sources += "Network Check on ${it.network} (${it.devices} device${if (it.devices == 1) "" else "s"})" }
 
         val clientSources = ArrayList<String>()
@@ -270,6 +279,7 @@ object OperatorSummary {
             clientSources += "Radio scanner covering ${s.rangeLabel}, " +
                 (if (s.baselineUsed) "compared against an earlier scan" else "no earlier scan to compare against")
         }
+        inp.sound?.let { clientSources += "Listening for sounds too high to hear (${it.raw.size} found; not counted in the level above)" }
         inp.net?.let {
             clientSources += "Devices connected to the Wi-Fi network \u201c${it.network}\u201d (${it.devices} found)"
         }

@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import com.redonecollective.sitr.ui.screen.SpectrumScreen
+import com.redonecollective.sitr.ui.screen.UltrasoundScreen
 import com.redonecollective.sitr.domain.ReceiverSource
 import androidx.compose.material.icons.outlined.GraphicEq
+import androidx.compose.material.icons.outlined.Hearing
 import androidx.compose.material.icons.outlined.Lan
 import com.redonecollective.sitr.ui.screen.NetworkCheckScreen
 import com.redonecollective.sitr.domain.OperatingMode
@@ -745,6 +747,15 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                 )
                             }
                         }
+                        if (state.settings.receiver == ReceiverSource.MICROPHONE) {
+                            IconButton(onClick = { nav.navigate("ultrasound") { launchSingleTop = true } }) {
+                                Icon(
+                                    Icons.Outlined.Hearing,
+                                    "Ultrasound, sound too high to hear",
+                                    tint = if (route == "ultrasound") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                )
+                            }
+                        }
                         if (state.settings.receiver.isSdr) {
                             IconButton(onClick = { nav.navigate("sdr") { launchSingleTop = true } }) {
                                 Icon(
@@ -1003,6 +1014,15 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                     savedWith = (listOfNotNull(state.sit.open) + state.sit.closed)
                         .firstOrNull { it.id == savedSdr.sitId }?.name,
                     saveFailed = savedSdr.saveFailed,
+                )
+            }
+            composable("ultrasound") {
+                val saved by vm.sdr.saved.collectAsStateWithLifecycle()
+                UltrasoundScreen(
+                    vm.ultrasound,
+                    savedWith = (listOfNotNull(state.sit.open) + state.sit.closed)
+                        .firstOrNull { it.id == saved.sitId }?.name,
+                    saveFailed = saved.saveFailed,
                 )
             }
             composable("net") {
