@@ -1192,6 +1192,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     /** External 24 MHz – 1.7 GHz receiver sweep. */
     val sdr = SdrController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
+    val ultrasound = UltrasoundController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
     val net = NetworkCheckController(viewModelScope, app)
 
     private val _mode = MutableStateFlow<OperatingMode?>(null)
@@ -4630,6 +4631,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
                 }
+                reportSdr().sound.takeIf { it.used }?.let { sound ->
+                    val f = File(dataDir, "TSCM-Sweep-ultrasound-$stamp.csv")
+                    withContext(Dispatchers.IO) { f.writeText(sound.csv()) }
+                    files += f
+                }
                 net.csv()?.let { text ->
                     val f = File(dataDir, "TSCM-Sweep-network-$stamp.csv")
                     withContext(Dispatchers.IO) { f.writeText(text) }
@@ -4677,6 +4683,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun resetApp(): Boolean {
         sdr.disconnect()
+        ultrasound.stop()
         val am = app.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
         return am.clearApplicationUserData()
     }
@@ -4854,7 +4861,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         sdrResults: SdrResults,
     ): OperatorSummary.Result {
         val netInput = net.operatorInput()
-        val notUsed = sdrResults.unusedLabels() + (if (netInput == null) listOf("Network Check (devices on joined Wi-Fi)") else emptyList())
+        val notUsed = sdrResults.unusedLabels() + (if (netInput == null) listOf("Network Check (devices on joined Wi-Fi)") else emptyList()) +
+            (if (!sdrResults.sound.used) listOf("Ultrasound check (microphone)") else emptyList())
         return OperatorSummary.compute(
             OperatorSummary.Inputs(
                 phoneRadiosHeard = phoneRadiosHeard,
@@ -4865,6 +4873,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 gnssKinds = gnssKinds,
                 gpsUsed = gpsUsed,
                 sdr = sdrResults.operatorInputs(),
+                sound = sdrResults.sound.takeIf { it.used },
                 net = netInput,
                 notUsed = notUsed,
             ),
@@ -4885,13 +4894,15 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         app.sdrResults.forSit(app.sits.reportSitId())
     }
 
-    /** Adds the external SDR summaries and the Network Check as the report's last sections. */
+    /** Adds the external SDR summaries, the ultrasound check and the Network Check as the report's last sections. */
     private fun withSdrSection(doc: DebriefDoc, sdrResults: SdrResults): DebriefDoc {
         val parts = sdrResults.reportSections()
         val netParts = net.reportSections()
-        if (parts.isEmpty() && netParts.isEmpty()) return doc
+        val sound = sdrResults.sound
+        if (parts.isEmpty() && netParts.isEmpty() && !sound.used) return doc
         var next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
         val added = parts.map { (title, body, rf) -> DebriefSection((next++).toString(), title, body, rf = rf) } +
+            (if (sound.used) listOf(DebriefSection((next++).toString(), "Ultrasonic sound", sound.reportText())) else emptyList()) +
             netParts.map { (title, body, model) ->
                 DebriefSection((next++).toString(), title, body, alert = model.rows.any { it.flagged }, net = model)
             }
