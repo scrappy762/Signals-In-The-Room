@@ -1,6 +1,7 @@
 package com.redonecollective.sitr.linux
 
 import com.redonecollective.sitr.domain.ReceiverSource
+import com.redonecollective.sitr.domain.net.NetworkCheck
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import java.io.ByteArrayOutputStream
@@ -153,5 +154,25 @@ class Demo(private val survey: () -> Survey) : RadioFeed {
 
     companion object {
         val CLIENT_NETWORKS = listOf("Demo Office", "Demo Office Guest")
+        val NETWORK = JoinedNetwork("demo1", wifi = true, ssid = "Demo Office", ip = "192.168.50.23", prefix = 24, gateway = "192.168.50.1", mac = "5C:B4:7E:00:33:01")
+
+        /** A made-up scan of the made-up client network. */
+        fun lan(now: Long): LanScan {
+            fun h(n: Int, mac: String, name: String = "", ports: Set<Int> = emptySet(), rtsp: String = "", onvif: String = "") = LanScanner.host(
+                NetworkCheck.Host(
+                    "192.168.50.$n", ports, rtspServer = rtsp, isGateway = n == 1,
+                    onvif = if (onvif.isEmpty()) null else NetworkCheck.OnvifReply(emptyList(), listOf("onvif://www.onvif.org/name/$onvif")),
+                ), mac, name,
+            )
+            return LanScan(
+                NETWORK.label, NETWORK.wifi, NETWORK.iface, NETWORK.ip, NETWORK.prefix, NETWORK.gateway, NETWORK.mac, now, 14,
+                LanScanner.rank(
+                    listOf(
+                        h(1, "3C:62:F0:10:20:2F", ports = setOf(80, 443)), h(12, "5C:B4:7E:00:11:01", "front-desk"), h(14, "74:DA:78:00:11:02", "HP-LASERJET", setOf(80, 443)),
+                        h(17, "F6:E4:52:00:11:03"), h(20, "18:B4:30:00:11:04"), h(31, "24:0A:C4:00:11:06"), h(44, "3C:5C:C4:00:44:10", ports = setOf(80, 554), rtsp = "RTSP", onvif = "Demo%20Camera"),
+                    ),
+                ),
+            )
+        }
     }
 }

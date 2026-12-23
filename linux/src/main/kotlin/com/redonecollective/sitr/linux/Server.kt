@@ -72,6 +72,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
         if (x.requestMethod == "GET") {
             return when {
                 what == "jobs" -> json(x, app.jobs())
+                what == "networks" -> json(x, app.networks())
                 what == "state" -> json(x, app.state())
                 what.startsWith("drawing/") -> send(x, 200, "image/svg+xml", app.drawing(what.removePrefix("drawing/")).toByteArray())
                 what.startsWith("history/") -> json(x, app.history(what.removePrefix("history/")))
@@ -105,7 +106,10 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 val mark = Mark(Resolution.valueOf(text("resolution")), text("note").trim().take(500))
                 app.edit { it.copy(marks = it.marks + (text("key") to mark)) }
             }
-            "start" -> app.start(Phase.valueOf(text("phase")), text("zone"), text("wifi").ifEmpty { null }, b["bt"]?.jsonPrimitive?.intOrNull, text("sdr"), text("preset"))
+            "start" -> app.start(Phase.valueOf(text("phase")), text("zone"), text("wifi").ifEmpty { null }, b["bt"]?.jsonPrimitive?.intOrNull, text("sdr"), text("preset"), text("lan"))
+            "scan" -> app.scanNetwork(text("iface"))
+            "scanstop" -> app.stopNetworkScan()
+            "scandelete" -> app.removeNetworkScan(text("at").toLong())
             "stop" -> app.stop()
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())

@@ -110,6 +110,35 @@ object Charts {
         (if (lead) "<tspan class=\"flag\">\u2691 </tspan>" else "") + "<tspan class=\"mac\">${sta.mac}</tspan> <tspan class=\"dim\">${esc(vendor(sta.vendor, sta.random))}" +
             (sta.levels.max?.let { " \u00b7 $it dBm" } ?: "") + "</tspan>"
 
+    /** The router of a scanned network with everything that answered on it. */
+    fun lanMap(scan: LanScan, leads: Set<String>, client: Boolean): String {
+        val router = scan.hosts.firstOrNull { it.gateway }
+        val rows = scan.hosts.filterNot { it.gateway }.sortedWith(compareByDescending<LanHost> { flagged(it, leads) }.thenBy { com.redonecollective.sitr.domain.net.NetworkCheck.ipToInt(it.ip) })
+        val cls = if (client) "client" else "other"
+        val blocks = rows.chunked(48).mapIndexed { part, hosts ->
+            val boxH = max(46, hosts.size * ROW)
+            boxH + 14 to { y: Int ->
+                val s = StringBuilder("<rect x=\"6\" y=\"$y\" width=\"290\" height=\"$boxH\" rx=\"7\" class=\"box-$cls\"/>")
+                s.append(text(18, y + 19, esc(cut(scan.network, 32)) + if (part > 0) " (continued)" else "", "strong"))
+                s.append(text(18, y + 36, if (router == null) "Router not identified" else esc(cut("${router.ip} \u00b7 ${vendor(router.vendor, router.random)}", 42)), "dim"))
+                val from = y + boxH / 2
+                val top = y + (boxH - hosts.size * ROW) / 2
+                hosts.forEachIndexed { i, h ->
+                    val sy = top + i * ROW + ROW / 2
+                    val lead = flagged(h, leads)
+                    val c = if (lead) "lead" else cls
+                    s.append("<path d=\"M296 $from C 350 $from, 340 $sy, 390 $sy\" class=\"line-$c\"/><circle cx=\"396\" cy=\"$sy\" r=\"5\" class=\"fill-$c\"/>")
+                    val who = listOf(if (h.mac.isEmpty()) "" else vendor(h.vendor, h.random), cut(h.name, 34)).filter { it.isNotEmpty() }.joinToString(" \u00b7 ")
+                    s.append(text(408, sy + 4, (if (lead) "<tspan class=\"flag\">\u2691 </tspan>" else "") + "<tspan class=\"strong\">${esc(h.ip)}</tspan> <tspan class=\"mac\">${h.mac}</tspan> <tspan class=\"dim\">${esc(who)}</tspan>"))
+                }
+                s.toString()
+            }
+        }
+        return pages(blocks, "Devices on ${scan.network}", 1100)
+    }
+
+    private fun flagged(h: LanHost, leads: Set<String>) = h.camera || h.mac in leads
+
     /** Devices connected to nothing, and the network names they are asking for. */
     fun lookingFor(job: Job, leads: Set<String>): String {
         val all = job.stations.values.filter { it.bssid == null && (it.probes.isNotEmpty() || it.wildcards > 0) }

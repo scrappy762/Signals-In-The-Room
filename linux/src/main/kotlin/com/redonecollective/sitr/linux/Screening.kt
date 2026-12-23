@@ -24,7 +24,7 @@ data class Lead(
 /** Picks out what deserves a closer look. A lead is a reason to check, never an identification. */
 object Screening {
     fun leads(job: Job): List<Lead> =
-        (ble(job) + accessPoints(job) + stations(job) + rf(job)).sortedWith(compareBy({ it.priority }, { it.source }, { it.key }))
+        (ble(job) + accessPoints(job) + stations(job) + rf(job)).let { it + lan(job, it) }.sortedWith(compareBy({ it.priority }, { it.source }, { it.key }))
 
     // ---------- Bluetooth ----------
 
@@ -86,6 +86,7 @@ object Screening {
         val out = ArrayList<Lead>()
         val passing = ArrayList<StationRecord>()
         for (s in job.stations.values) {
+            if (s.mac in job.ownMacs) continue
             val max = s.levels.max
             val ap = s.bssid?.let { job.aps[it] }
             val client = ap != null && job.isClient(ap)
@@ -133,6 +134,21 @@ object Screening {
             SignatureClass.DRONE -> lower(by(max, -70, -90)) to "Matches a drone signature (${f.name})."
             else -> lower(by(max, -70, -88)) to "Matches ${f.name}, which can record or relay."
         }
+    }
+
+    // ---------- the client's network ----------
+
+    private fun lan(job: Job, others: List<Lead>): List<Lead> {
+        val flagged = others.filter { it.priority != Priority.LOW }.flatMap { it.macs }.toSet()
+        return job.lan.flatMap { it.hosts }.mapNotNull { h ->
+            val (priority, why) = when {
+                h.camera -> (if (h.score >= 60) Priority.HIGH else Priority.MEDIUM) to h.reasons.joinToString("; ") + ". On the client's network."
+                h.gateway || h.mac in flagged || !module(h.vendor) -> return@mapNotNull null
+                else -> Priority.MEDIUM to "Device built on a bare Wi-Fi module (${h.vendor}). Used in many gadgets, and in home-made cameras and bugs. On the client's network."
+            }
+            val key = h.mac.ifEmpty { h.ip }
+            Lead("LAN:$key", "Network", idOf(listOf(h.ip, h.mac).filter { it.isNotEmpty() }.joinToString(" "), h.name), if (h.random) "Randomized" else h.vendor.orEmpty(), "n/a", why, priority, setOf(h.mac).filter { it.isNotEmpty() }.toSet())
+        }.distinctBy { it.key }
     }
 
     // ---------- RF ----------

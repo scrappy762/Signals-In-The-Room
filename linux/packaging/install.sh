@@ -13,17 +13,26 @@ if [ ! -x "$here/sitr/bin/sitr" ]; then
   exit 1
 fi
 
+for b in chromium chromium-browser google-chrome google-chrome-stable; do
+  if command -v "$b" >/dev/null; then have_browser=1; fi
+done
+browser=()
+if [ -z "${have_browser:-}" ]; then browser=(chromium); fi
+
+# The receiver tools are only used with a spectrum receiver, so the app is still installed without them.
+no_sdr() { echo "The RTL-SDR and HackRF tools were not installed. Everything else will work."; }
 if command -v dnf >/dev/null; then
-  need=(iw iproute polkit python3)
-  for b in chromium chromium-browser google-chrome google-chrome-stable; do
-    if command -v "$b" >/dev/null; then have_browser=1; fi
-  done
-  if [ -z "${have_browser:-}" ]; then need+=(chromium); fi
-  dnf install -y "${need[@]}"
-  # Only used with a spectrum receiver, so the app is still installed when these are not available.
-  dnf install -y rtl-sdr hackrf || echo "The RTL-SDR and HackRF tools were not installed. Everything else will work."
+  dnf install -y iw iproute polkit python3 "${browser[@]}"
+  dnf install -y rtl-sdr hackrf || no_sdr
+elif command -v apt-get >/dev/null; then
+  apt-get update
+  apt-get install -y iw iproute2 polkitd pkexec python3
+  if [ ${#browser[@]} -gt 0 ]; then
+    apt-get install -y chromium || echo "Chromium was not installed. The app will open in your browser, and reports will be web pages, not PDFs."
+  fi
+  apt-get install -y rtl-sdr hackrf || no_sdr
 else
-  echo "This is not Fedora. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver."
+  echo "This is neither Fedora nor Debian. Install iw, polkit, python3 and Chromium yourself, plus rtl-sdr or hackrf for a receiver."
 fi
 
 rm -rf /opt/sitr.new
