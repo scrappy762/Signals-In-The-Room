@@ -1,0 +1,167 @@
+package com.redonecollective.sitr.linux
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.concurrent.Executors
+
+/**
+ * Serves the screens to this laptop only. It listens on 127.0.0.1, and every request for data needs a key made
+ * at startup, so other users and web pages open in a browser cannot reach it.
+ */
+class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit = {}) {
+    private val key: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
+    private val host = "127.0.0.1:${http.address.port}"
+    @Volatile private var lastAsked = System.nanoTime()
+
+    /** How long the window has asked for nothing. An open one asks every second, or every minute when hidden. */
+    val quietSeconds: Long get() = (System.nanoTime() - lastAsked) / 1_000_000_000L
+    val url: String get() = "http://$host/#$key"
+
+    fun start() {
+        http.executor = Executors.newFixedThreadPool(6) { r -> Thread(r, "http").apply { isDaemon = true } }
+        http.createContext("/", ::handle)
+        http.start()
+    }
+
+    fun stop() = http.stop(0)
+
+    private fun handle(x: HttpExchange) {
+        try {
+            // A page elsewhere that points its own name at this address still sends that name here.
+            if (x.requestHeaders.getFirst("Host") != host) return send(x, 403, "text/plain", "no".toByteArray())
+            val path = x.requestURI.path
+            if (path.startsWith("/api/") || path.startsWith("/report/")) {
+                val given = x.requestHeaders.getFirst("X-Sitr-Key") ?: cookie(x)
+                if (!MessageDigest.isEqual(given.toByteArray(), key.toByteArray())) return send(x, 403, "text/plain", "no".toByteArray())
+                lastAsked = System.nanoTime()
+            }
+            when {
+                path.startsWith("/api/") -> api(x, path.removePrefix("/api/"))
+                path.startsWith("/report/") -> report(x, path.removePrefix("/report/"))
+                else -> static(x, if (path == "/") "index.html" else path.removePrefix("/"))
+            }
+        } catch (e: App.Refused) {
+            send(x, 409, "text/plain; charset=utf-8", e.message.orEmpty().toByteArray())
+        } catch (e: IllegalArgumentException) {
+            send(x, 400, "text/plain; charset=utf-8", "That request was not understood.".toByteArray())
+        } catch (e: java.io.IOException) {
+            // The window went away mid-answer.
+        } catch (e: Exception) {
+            System.err.println("${x.requestURI.path}: $e")
+            runCatching { send(x, 500, "text/plain; charset=utf-8", "Something went wrong: ${e.message}".toByteArray()) }
+        } finally {
+            x.close()
+        }
+    }
+
+    /** Only links to report files use the cookie, since a link cannot carry a header. */
+    private fun cookie(x: HttpExchange): String =
+        if (!x.requestURI.path.startsWith("/report/")) "" else
+            x.requestHeaders.getFirst("Cookie").orEmpty().split(';').map { it.trim() }.firstOrNull { it.startsWith("sitr=") }?.removePrefix("sitr=").orEmpty()
+
+    private fun api(x: HttpExchange, what: String) {
+        if (x.requestMethod == "GET") {
+            return when {
+                what == "jobs" -> json(x, app.jobs())
+                what == "networks" -> json(x, app.networks())
+                what == "state" -> json(x, app.state())
+                what.startsWith("drawing/") -> send(x, 200, "image/svg+xml", app.drawing(what.removePrefix("drawing/")).toByteArray())
+                what.startsWith("history/") -> json(x, app.history(what.removePrefix("history/")))
+                else -> send(x, 404, "text/plain", "".toByteArray())
+            }
+        }
+        val raw = x.requestBody.readNBytes(1_000_000).decodeToString()
+        val b = if (raw.isBlank()) JsonObject(emptyMap()) else Json.parseToJsonElement(raw).jsonObject
+        fun text(k: String) = b[k]?.jsonPrimitive?.contentOrNull.orEmpty()
+        fun flag(k: String) = b[k]?.jsonPrimitive?.booleanOrNull == true
+        when (what) {
+            "new" -> app.create(text("title"), flag("demo"))
+            "open" -> app.open(text("id"))
+            "close" -> app.close()
+            "delete" -> app.delete(text("id"))
+            "job" -> app.edit { j ->
+                val scope = b["scope"]?.jsonObject
+                fun on(k: String, was: Boolean) = scope?.get(k)?.jsonPrimitive?.booleanOrNull ?: was
+                j.copy(
+                    title = if ("title" in b) text("title").trim().take(120).ifBlank { j.title } else j.title,
+                    operator = if ("operator" in b) text("operator").trim().take(120) else j.operator,
+                    notes = if ("notes" in b) text("notes").take(20_000) else j.notes,
+                    clientNetworks = (b["clientNetworks"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }?.distinct() ?: j.clientNetworks,
+                    scope = Scope(
+                        on("wholeSite", j.scope.wholeSite), on("nljd", j.scope.nljd), on("physical", j.scope.physical), on("thermal", j.scope.thermal),
+                        on("wired", j.scope.wired), on("vehicle", j.scope.vehicle), on("phonesOff", j.scope.phonesOff),
+                    ),
+                )
+            }
+            "mark" -> {
+                val mark = Mark(Resolution.valueOf(text("resolution")), text("note").trim().take(500))
+                app.edit { it.copy(marks = it.marks + (text("key") to mark)) }
+            }
+            "start" -> app.start(Phase.valueOf(text("phase")), text("zone"), text("wifi").ifEmpty { null }, b["bt"]?.jsonPrimitive?.intOrNull, text("sdr"), text("preset"), text("lan"))
+            "scan" -> app.scanNetwork(text("iface"))
+            "scanstop" -> app.stopNetworkScan()
+            "scandelete" -> app.removeNetworkScan(text("at").toLong())
+            "stop" -> app.stop()
+            "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
+            "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
+            "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+            "quit" -> {
+                send(x, 200, "text/plain", "ok".toByteArray())
+                return onQuit()
+            }
+            else -> return send(x, 404, "text/plain", "".toByteArray())
+        }
+        send(x, 200, "text/plain", "ok".toByteArray())
+    }
+
+    private fun report(x: HttpExchange, name: String) {
+        val file = File(app.reportDir(), name)
+        if (!Regex("[A-Za-z0-9_.\\-]+").matches(name) || !file.isFile) return send(x, 404, "text/plain", "Not found".toByteArray())
+        send(x, 200, type(name), file.readBytes())
+    }
+
+    private fun static(x: HttpExchange, name: String) {
+        val data = if (".." in name) null else Server::class.java.getResourceAsStream("/web/$name")?.use { it.readBytes() }
+        if (data == null) return send(x, 404, "text/plain", "Not found".toByteArray())
+        x.responseHeaders.add("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+        send(x, 200, type(name), data)
+    }
+
+    private fun type(name: String) = when (name.substringAfterLast('.')) {
+        "html" -> "text/html; charset=utf-8"
+        "css" -> "text/css"
+        "js" -> "text/javascript"
+        "png" -> "image/png"
+        "ttf" -> "font/ttf"
+        "pdf" -> "application/pdf"
+        "csv" -> "text/csv; charset=utf-8"
+        else -> "application/octet-stream"
+    }
+
+    private fun json(x: HttpExchange, o: JsonObject) = send(x, 200, "application/json", o.toString().toByteArray())
+
+    private fun send(x: HttpExchange, code: Int, type: String, body: ByteArray) {
+        x.responseHeaders.apply {
+            set("Content-Type", type)
+            set("Cache-Control", "no-store")
+            set("X-Content-Type-Options", "nosniff")
+            set("Referrer-Policy", "no-referrer")
+        }
+        x.sendResponseHeaders(code, if (body.isEmpty()) -1 else body.size.toLong())
+        if (body.isNotEmpty()) x.responseBody.write(body)
+    }
+}
