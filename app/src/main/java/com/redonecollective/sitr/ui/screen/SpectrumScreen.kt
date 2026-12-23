@@ -59,7 +59,14 @@ import java.util.Locale
 /** External SDR sweep for the receiver picked in Settings. Receive-only. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean = false) {
+fun SpectrumScreen(
+    sdr: SdrController,
+    receiver: ReceiverSource,
+    locked: Boolean = false,
+    /** Name of the sweep these results are saved with, or null with no sweep. */
+    savedWith: String? = null,
+    saveFailed: Boolean = false,
+) {
     LaunchedEffect(receiver) { sdr.setReceiver(receiver) }
     if (locked) {
         Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -186,6 +193,13 @@ fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean
                 "Signals (${ui.detections.size}) · highest priority first",
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (ui.detections.isNotEmpty()) {
+                Text(
+                    savedLine(savedWith, saveFailed, ui.detections.maxOf { it.lastSeen }),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (saveFailed) SignalRed else muted,
+                )
+            }
         }
         val ranked = ui.detections.map { it to SdrSweep.classify(it, if (wide) null else SdrSweep.CRYSTAL_HZ) }.sortedByDescending { it.second.score }
         items(ranked, key = { it.first.hz }) { (d, v) -> DetectionRow(d, v) }
@@ -200,6 +214,17 @@ fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean
             )
         }
     }
+}
+
+private fun savedLine(sweep: String?, failed: Boolean, lastHeard: Long): String {
+    if (failed) return "Could not save these signals on the phone. Free up storage, or tap Save CSV now."
+    val at = java.text.SimpleDateFormat("d MMM HH:mm", Locale.getDefault()).format(java.util.Date(lastHeard))
+    val where = if (sweep != null) {
+        "Saved with sweep \u201c$sweep\u201d and included in its report."
+    } else {
+        "Saved on this phone, but not part of a sweep. Starting a sweep clears them."
+    }
+    return "$where Last signal heard $at."
 }
 
 @Composable

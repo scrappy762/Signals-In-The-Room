@@ -328,6 +328,12 @@ class SitStore(
         }
     }
 
+    /** Whether the sweep's file is still on the phone. */
+    fun exists(id: String): Boolean = File(dir, "$id.json").exists()
+
+    /** The sweep a report covers: the open one, else the one picked on Reports. */
+    fun reportSitId(): String? = synchronized(lock) { open?.summary?.id ?: selectedId }
+
     fun sitFile(id: String): SitFile? = readFileBlocking(id)
 
     /** The sit that was stopped most recently. An open sit is not saved yet. */
