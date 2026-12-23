@@ -36,7 +36,7 @@ class App(
     class Refused(message: String) : Exception(message)
 
     @Volatile private var survey: Survey? = null
-    private fun current(): Survey = survey ?: throw Refused("Open or create a job first.")
+    private fun current(): Survey = survey ?: throw Refused("Open or start a sweep first.")
     private val laptop = Radio(helper, ::current)
     private val demo = Demo(::current)
     private val sdr = SdrScanner(::current)
@@ -111,7 +111,7 @@ class App(
     fun open(id: String) {
         idle()
         save()
-        survey = Survey(store.load(id) ?: throw Refused("That job could not be read."))
+        survey = Survey(store.load(id) ?: throw Refused("That sweep could not be read."))
         reportStatus = ""
     }
 

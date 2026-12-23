@@ -87,6 +87,13 @@ class SdrStore(private val dir: File, private val scope: CoroutineScope) {
         if (sitId == null || held.sitId == sitId) held else read(archive(sitId)) ?: SdrResults(sitId = sitId)
     }
 
+    /** Results that came with a sweep from another device. */
+    fun put(sitId: String, incoming: SdrResults): Boolean = synchronized(fileLock) {
+        val held = results()
+        if (held.sitId == sitId) return@synchronized !held.used && run { replace(incoming.copy(sitId = sitId)); flushLocked() }
+        write(archive(sitId), incoming.copy(sitId = sitId))
+    }
+
     /** Drops results whose sweep was deleted. */
     fun prune(sitExists: (String) -> Boolean) = synchronized(fileLock) {
         if (!loaded) return@synchronized

@@ -194,6 +194,8 @@ class JobStore(val root: File) {
 
     init {
         private(root)
+        // Folders are named after clients, and their reports are in there too.
+        private(File(root.absoluteFile.parentFile, "projects"))
     }
 
     fun dir(id: String): File {

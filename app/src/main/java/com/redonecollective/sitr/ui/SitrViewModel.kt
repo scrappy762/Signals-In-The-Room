@@ -1194,6 +1194,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     val sdr = SdrController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
     val ultrasound = UltrasoundController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
     val net = NetworkCheckController(viewModelScope, app)
+    val projects = ProjectController(viewModelScope, app, { _export.value.active }) { _export.value = it }
 
     private val _mode = MutableStateFlow<OperatingMode?>(null)
 
