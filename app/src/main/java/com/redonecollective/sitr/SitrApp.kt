@@ -33,6 +33,7 @@ import com.redonecollective.sitr.data.GnssRawFiles
 import com.redonecollective.sitr.data.LogStore
 import com.redonecollective.sitr.data.MapKeyStore
 import com.redonecollective.sitr.data.PlaceStore
+import com.redonecollective.sitr.data.ProjectStore
 import com.redonecollective.sitr.data.SdrStore
 import com.redonecollective.sitr.data.SitStore
 import com.redonecollective.sitr.data.TrustedNetworkStore
@@ -112,6 +113,9 @@ class SitrApp : Application() {
     lateinit var logs: LogStore
         private set
     lateinit var sits: SitStore
+        private set
+    /** Folders of sweeps. */
+    lateinit var projects: ProjectStore
         private set
     /** External SDR results, saved with their sweep. */
     lateinit var sdrResults: SdrStore
@@ -848,7 +852,8 @@ class SitrApp : Application() {
         RadioDb.init { assets.open("lookups/radiodb.bin") }
         devices = DeviceStore()
         logs = LogStore(this)
-        sits = SitStore(this, scope)
+        projects = ProjectStore(File(filesDir, "projects"))
+        sits = SitStore(this, scope, projects::members)
         sdrResults = SdrStore(File(filesDir, "sdr"), scope)
         sits.watchPathCameras { cameraReport()?.near }
         places = PlaceStore(File(filesDir, "place-memory.json"))
@@ -880,6 +885,7 @@ class SitrApp : Application() {
             withContext(Dispatchers.IO) {
                 sdrResults.load(sits.openSitId())
                 sdrResults.prune(sits::exists)
+                runCatching { projects.forget(sits::exists) }
             }
             val (friendly, notes) = sits.openMarks()
             sessionFriendly.value += friendly
@@ -1055,7 +1061,11 @@ class SitrApp : Application() {
             friendly = sessionFriendly.value,
             notes = sessionNotes.value,
         ) ?: return false
-        withContext(Dispatchers.IO) { sdrResults.begin(started.id) }
+        withContext(Dispatchers.IO) {
+            // The sweep is recording already. A full phone must not stop it over its folder.
+            runCatching { projects.current()?.let { projects.add(it, started.id) } }
+            sdrResults.begin(started.id)
+        }
         return true
     }
 
@@ -1073,6 +1083,7 @@ class SitrApp : Application() {
     suspend fun pruneSdrResults() = withContext(Dispatchers.IO) {
         sdrResults.flush()
         sdrResults.prune(sits::exists)
+        runCatching { projects.forget(sits::exists) }
     }
 
     fun systemLocationOn(): Boolean {

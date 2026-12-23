@@ -150,6 +150,11 @@ class ProjectsTest {
         assertEquals(Resolution.EXPECTED, back.marks["AP:$ap"]?.resolution)
     }
 
+    @Test fun `only this user can read the project folders`() {
+        app.newProject("Client")
+        assertEquals("rwx------", java.nio.file.attribute.PosixFilePermissions.toString(java.nio.file.Files.getPosixFilePermissions(File(dir, "a/projects").toPath())))
+    }
+
     @Test fun `each sweep is judged against its own outside reference`() {
         val p = app.newProject("Client")
         val b = laptop("Visit one", day, p)

@@ -98,7 +98,7 @@ function sure(button, ask, then) {
   button.className = "stop";
 }
 function mover(sweep, from) {
-  return el("select", { style: "width:auto", "aria-label": "Move to a project", onchange: (e) => act("projectmove", { sweep, project: e.target.value === "none" ? "" : e.target.value }).then(showHome) },
+  return el("select", { style: "width:auto;max-width:110px", "aria-label": "Move to a project", onchange: (e) => act("projectmove", { sweep, project: e.target.value === "none" ? "" : e.target.value }).then(showHome) },
     el("option", { value: "", selected: true }, from ? "Move to…" : "Add to project…"), home.projects.filter((p) => p.id !== from).map((p) => el("option", { value: p.id }, p.name)), from ? el("option", { value: "none" }, "Out of the project") : null);
 }
 
