@@ -1,74 +1,162 @@
 package com.redonecollective.sitr.linux
 
 import com.redonecollective.sitr.data.RtlTcpClient
+import com.redonecollective.sitr.data.SdrLocator
+import com.redonecollective.sitr.data.SdrSource
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.Fft
+import com.redonecollective.sitr.domain.sdr.HackRfGain
+import com.redonecollective.sitr.domain.sdr.LocateTarget
+import com.redonecollective.sitr.domain.sdr.LocateView
 import com.redonecollective.sitr.domain.sdr.SdrReceiverResults
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlin.math.log10
 import kotlin.math.pow
 
-data class SdrState(val running: Boolean = false, val progress: Float = 0f, val sweeps: Int = 0, val message: String = "")
+data class SdrState(val running: Boolean = false, val progress: Float = 0f, val sweeps: Int = 0, val message: String = "", val paused: Boolean = false)
+
+/** The one signal being walked down, if any. */
+data class LocateState(val running: Boolean = false, val receiver: ReceiverSource = ReceiverSource.SDR_24M_1_7G, val message: String = "")
 
 /**
- * Scans the spectrum with an RTL-SDR (through `rtl_tcp`) or a HackRF (through `hackrf_sweep`). Both tools are the
- * standard Fedora packages. Receive only. Peak finding and ranking are the Android app's own code.
+ * Scans the spectrum with an RTL-SDR (through `rtl_tcp`) or a HackRF (through `hackrf_sweep`), and stays on one signal
+ * to locate it. The tools are the standard Fedora packages. Receive only. Peak finding, ranking and the strength
+ * reading are the Android app's own code.
  */
 class SdrScanner(private val survey: () -> Survey) {
+    private class Sweep(val receiver: ReceiverSource, val preset: SdrSweep.Preset, val snrDb: Float)
+
     @Volatile var state = SdrState()
         private set
+    @Volatile var locating = LocateState()
+        private set
+    @Volatile private var finder: SdrLocator? = null
+    val view: LocateView? get() = finder?.view
+    /** The scan the capture asked for. It waits while a signal is being located. */
+    @Volatile private var sweep: Sweep? = null
     private var worker: Thread? = null
     @Volatile private var process: Process? = null
     @Volatile private var stop = false
 
     @Synchronized
     fun start(receiver: ReceiverSource, preset: SdrSweep.Preset, snrDb: Float = 10f) {
-        if (worker?.isAlive == true) return
-        stop = false
-        state = SdrState(running = true, message = "Connecting to the receiver\u2026")
-        worker = Thread({
-            val problem = try {
-                if (receiver == ReceiverSource.SDR_1M_6G) hackrf(preset, snrDb) else rtl(preset, snrDb)
-                ""
-            } catch (e: Exception) {
-                if (stop) "" else e.message ?: "The receiver stopped."
-            } finally {
-                process?.destroy()
-                process = null
+        if (sweep != null) return
+        val s = Sweep(receiver, preset, snrDb)
+        sweep = s
+        state = SdrState(running = true, message = CONNECTING, paused = locating.running)
+        if (!locating.running) launch { scan(s) }
+    }
+
+    /** Stays on one signal. A scan in progress is paused and carries on afterwards. [demo] uses a made-up receiver. */
+    @Synchronized
+    fun locate(receiver: ReceiverSource, target: LocateTarget, demo: Boolean) {
+        halt()
+        locating = LocateState(running = true, receiver = receiver, message = CONNECTING)
+        state = state.copy(paused = sweep != null)
+        launch {
+            val problem = attempt {
+                val wide = receiver == ReceiverSource.SDR_1M_6G
+                val radio = if (demo) DemoReceiver() else if (wide) HackRfTransfer({ stop }) { process = it } else openRtl()
+                try {
+                    if (radio != null) SdrLocator(radio, wide, target).also { finder = it }.run({ !stop }) { if (locating.message.isNotEmpty()) locating = locating.copy(message = "") }
+                } finally {
+                    radio?.close()
+                }
             }
-            state = SdrState(sweeps = state.sweeps, message = problem)
-        }, "sdr").apply { isDaemon = true; start() }
+            finder = null
+            locating = LocateState(receiver = receiver, message = problem)
+            // The receiver failed, or the signal was given up on. Either way the capture's scan still has to be done.
+            sweep?.let { if (!stop) scan(it) }
+        }
+    }
+
+    /** Follows another signal in the live view. */
+    fun follow(target: LocateTarget) = finder?.follow(target)
+
+    @Synchronized
+    fun stopLocating() {
+        if (!locating.running) { locating = locating.copy(message = ""); return }
+        halt()
+        sweep?.let { launch { scan(it) } }
+    }
+
+    /** Ends the capture's scan. A signal being located stays on. */
+    @Synchronized
+    fun stopScan() {
+        val was = sweep
+        sweep = null
+        if (was != null && !locating.running) halt()
+        state = SdrState(sweeps = state.sweeps, message = if (was == null) state.message else "")
     }
 
     @Synchronized
     fun stop() {
+        sweep = null
+        halt()
+        state = SdrState(sweeps = state.sweeps, message = state.message)
+    }
+
+    private fun halt() {
         stop = true
         process?.destroy()
         worker?.join(5_000)
         worker = null
+        stop = false
+        finder = null
+        locating = LocateState(receiver = locating.receiver)
     }
 
-    private fun rtl(preset: SdrSweep.Preset, snrDb: Float) {
+    private fun launch(work: () -> Unit) {
+        worker = Thread(work, "sdr").apply { isDaemon = true; start() }
+    }
+
+    /** Runs [work] and returns what went wrong, or nothing after a normal stop. */
+    private fun attempt(work: () -> Unit): String = try {
+        work()
+        ""
+    } catch (e: Exception) {
+        if (stop) "" else e.message ?: "The receiver stopped."
+    } finally {
+        // The next program can only open the receiver once this one has let go of it.
+        process?.let { it.destroy(); if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly() }
+        process = null
+    }
+
+    private fun scan(s: Sweep) {
+        state = state.copy(running = true, paused = false, message = CONNECTING)
+        val problem = attempt { if (s.receiver == ReceiverSource.SDR_1M_6G) hackrf(s.preset, s.snrDb) else rtl(s.preset, s.snrDb) }
+        if (stop) return
+        sweep = null
+        state = SdrState(sweeps = state.sweeps, message = problem)
+    }
+
+    /** Starts `rtl_tcp` and connects to it. Null when told to stop meanwhile. */
+    private fun openRtl(): RtlTcpClient? {
         val exe = Hardware.onPath("rtl_tcp") ?: throw IOException("rtl_tcp is not installed. Run: sudo dnf install rtl-sdr")
         val p = ProcessBuilder(exe, "-a", "127.0.0.1", "-p", RtlTcpClient.PORT.toString()).redirectErrorStream(true).start()
         process = p
         val said = drain(p)
         val radio = RtlTcpClient()
-        try {
-            val until = System.currentTimeMillis() + 8_000
-            while (true) {
-                try {
-                    radio.connect(1_000)
-                    break
-                } catch (e: IOException) {
-                    if (stop) return
-                    if (!p.isAlive || System.currentTimeMillis() > until) throw IOException(rtlProblem(said()))
-                    Thread.sleep(200)
-                }
+        val until = System.currentTimeMillis() + 8_000
+        while (true) {
+            try {
+                radio.connect(1_000)
+                return radio
+            } catch (e: IOException) {
+                if (stop) return null
+                if (!p.isAlive || System.currentTimeMillis() > until) throw IOException(rtlProblem(said()))
+                Thread.sleep(200)
             }
+        }
+    }
+
+    private fun rtl(preset: SdrSweep.Preset, snrDb: Float) {
+        val radio = openRtl() ?: return
+        try {
             val cfg = SdrSweep.RTL
             radio.setSampleRate(cfg.sampleRate)
             radio.setGain(auto = true, tenthDb = 0)
@@ -113,7 +201,7 @@ class SdrScanner(private val survey: () -> Survey) {
         val range = TscmFrequencyPlan.Sdr.RANGE_1M_6G
         val (low, high) = ends(preset, range)
         val args = preset.spans(range).flatMap { (a, b) -> listOf("-f", "${a / 1_000_000}:${(b + 999_999) / 1_000_000}") }
-        val p = ProcessBuilder(listOf(exe) + args + listOf("-w", BIN_HZ.toString(), "-l", "24", "-g", "20", "-a", "0")).start()
+        val p = ProcessBuilder(listOf(exe) + args + listOf("-w", HACKRF_BIN_HZ.toString(), "-l", "24", "-g", "20", "-a", "0")).start()
         process = p
         val said = drain(p, p.errorStream)
         begin(ReceiverSource.SDR_1M_6G, preset, "HackRF")
@@ -220,7 +308,7 @@ class SdrScanner(private val survey: () -> Survey) {
     private fun found(r: ReceiverSource, peaks: List<SdrSweep.Peak>) {
         if (peaks.isEmpty()) return
         val now = System.currentTimeMillis()
-        val near = SdrResults.mergeHzFor(SdrResults.cfgFor(r)).let { if (r == ReceiverSource.SDR_1M_6G) maxOf(it, 2 * BIN_HZ) else it }
+        val near = SdrResults.mergeHzFor(SdrResults.cfgFor(r)).let { if (r == ReceiverSource.SDR_1M_6G) maxOf(it, 2 * HACKRF_BIN_HZ) else it }
         change(r) {
             if (survey().phase == Phase.BASELINE) it.copy(baseline = SdrSweep.merge(it.baseline.orEmpty(), peaks, now, near))
             else it.copy(raw = SdrSweep.merge(it.raw, peaks, now, near))
@@ -244,12 +332,80 @@ class SdrScanner(private val survey: () -> Survey) {
     }
 
     private companion object {
+        const val CONNECTING = "Connecting to the receiver\u2026"
         const val FRAMES = 8
         const val SETTLE_BYTES = 192 * 1024
         const val COLUMNS = 720
-        const val BIN_HZ = 50_000L
         /** hackrf_sweep reports single snapshots. Averaging this many keeps noise from looking like signals. */
         const val PASSES = 16
+    }
+}
+
+/** Width of the bins asked of `hackrf_sweep`. */
+const val HACKRF_BIN_HZ = 50_000L
+
+/** A HackRF staying on one frequency, through `hackrf_transfer`. The tool starts again for every change. */
+class HackRfTransfer(private val stopped: () -> Boolean, private val onProcess: (Process) -> Unit) : SdrSource {
+    override val name = "HackRF"
+    override val connected: Boolean get() = process?.isAlive == true
+    private var process: Process? = null
+    private var log: StringBuffer = StringBuffer()
+    private var wanted = Triple(0L, 0, 0)
+    private var running = Triple(0L, 0, 0)
+
+    override fun setFrequency(hz: Long) { wanted = wanted.copy(first = hz) }
+    override fun setSampleRate(rate: Int) { wanted = wanted.copy(second = rate) }
+    override fun setGain(auto: Boolean, tenthDb: Int) { wanted = wanted.copy(third = if (auto) 440 else tenthDb) }
+
+    override fun readFully(buf: ByteArray, len: Int) {
+        // Just after another program closed it, the HackRF can be missing for a moment.
+        val until = System.currentTimeMillis() + 4_000
+        while (true) {
+            if (process == null || running != wanted) open()
+            val p = process ?: return
+            if (p.inputStream.readNBytes(buf, 0, len) == len) return
+            if (stopped()) return
+            p.waitFor(1, TimeUnit.SECONDS)
+            process = null
+            if (System.currentTimeMillis() > until) throw IOException(problem(log.toString()))
+            Thread.sleep(300)
+        }
+    }
+
+    private fun open() {
+        close()
+        val exe = Hardware.onPath("hackrf_transfer") ?: throw IOException("hackrf_transfer is not installed. Run: sudo dnf install hackrf")
+        val p = ProcessBuilder(listOf(exe) + arguments(wanted.first, wanted.second, wanted.third)).start()
+        process = p
+        onProcess(p)
+        running = wanted
+        val said = StringBuffer().also { log = it }
+        Thread({ runCatching { p.errorStream.bufferedReader().forEachLine { if (said.length < 8_000) said.appendLine(it) } } }, "sdr-log").apply { isDaemon = true; start() }
+        if (stopped()) p.destroy()
+    }
+
+    override fun close() {
+        process?.let {
+            it.destroy()
+            // It waits for its output to be taken before it stops, so a full pipe is closed first.
+            runCatching { it.inputStream.close() }
+            if (!it.waitFor(3, TimeUnit.SECONDS)) it.destroyForcibly().waitFor(1, TimeUnit.SECONDS)
+        }
+        process = null
+    }
+
+    companion object {
+        /** Receive to standard output, with the RF amplifier and antenna power off. */
+        fun arguments(hz: Long, rate: Int, tenthDb: Int): List<String> {
+            val (lna, vga) = HackRfGain.split(tenthDb)
+            return listOf("-r", "-", "-f", "$hz", "-s", "$rate", "-l", "$lna", "-g", "$vga", "-a", "0", "-p", "0")
+        }
+
+        fun problem(said: String): String = when {
+            "not found" in said.lowercase() -> "No HackRF was found. Plug it in and try again."
+            "busy" in said.lowercase() -> "Another program is using the HackRF. Close it and try again."
+            else -> "The HackRF stopped. ${said.lines().lastOrNull { "failed" in it }.orEmpty()}".trim()
+        }
     }
 }
 

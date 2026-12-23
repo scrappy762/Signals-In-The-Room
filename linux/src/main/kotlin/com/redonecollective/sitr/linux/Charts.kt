@@ -2,7 +2,9 @@ package com.redonecollective.sitr.linux
 
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
+import com.redonecollective.sitr.domain.sdr.LocateView
 import com.redonecollective.sitr.domain.sdr.SdrResults
+import com.redonecollective.sitr.domain.sdr.SignalLocator
 import com.redonecollective.sitr.domain.sound.SoundView
 import com.redonecollective.sitr.domain.sound.Ultrasound
 import java.util.Locale
@@ -31,8 +33,8 @@ object Charts {
     private fun cut(s: String, n: Int) = if (s.length > n) s.take(n - 1) + "\u2026" else s
     private fun vendor(v: String?, random: Boolean) = if (random) "Changing address" else v?.let { cut(it, 26) } ?: "Unknown maker"
 
-    private fun svg(h: Int, title: String, body: String, w: Int = W) =
-        "<svg class=\"chart\" viewBox=\"0 0 $w $h\" role=\"img\" aria-label=\"${esc(title)}\" xmlns=\"http://www.w3.org/2000/svg\">$body</svg>"
+    private fun svg(h: Int, title: String, body: String, w: Int = W, extra: String = "") =
+        "<svg $extra class=\"chart\" viewBox=\"0 0 $w $h\" role=\"img\" aria-label=\"${esc(title)}\" xmlns=\"http://www.w3.org/2000/svg\">$body</svg>"
 
     private fun text(x: Number, y: Number, s: String, cls: String = "", extra: String = "") = "<text x=\"$x\" y=\"$y\" class=\"$cls\" $extra>$s</text>"
 
@@ -243,16 +245,16 @@ object Charts {
         return svg(h, "Level at each frequency above hearing", s.toString())
     }
 
-    /** The followed tone over the last minute, dB over noise. */
-    fun soundHistory(rows: List<Int>): String {
-        fun x(i: Int) = 44 + (i + Ultrasound.HISTORY - rows.size) * (W - 60) / (Ultrasound.HISTORY - 1)
-        fun y(db: Int) = 10 + (60 - db.coerceIn(0, 60)) * 84 / 60
+    /** A followed sound or signal over the last minute, dB over noise. [full] values fill the minute. */
+    fun levelHistory(rows: List<Int>, full: Int, title: String, top: Int = 60): String {
+        fun x(i: Int) = 44 + (i + full - rows.size) * (W - 60) / (full - 1)
+        fun y(db: Int) = 10 + (top - db.coerceIn(0, top)) * 84 / top
         val s = StringBuilder()
-        for (db in listOf(0, 20, 40, 60)) s.append("<line x1=\"44\" x2=\"${W - 16}\" y1=\"${y(db)}\" y2=\"${y(db)}\" class=\"grid\"/>").append(text(36, y(db) + 4, "$db", "dim", "text-anchor=\"end\""))
+        for (db in 0..top step 20) s.append("<line x1=\"44\" x2=\"${W - 16}\" y1=\"${y(db)}\" y2=\"${y(db)}\" class=\"grid\"/>").append(text(36, y(db) + 4, "$db", "dim", "text-anchor=\"end\""))
         s.append("<polyline class=\"trace\" points=\"")
         rows.forEachIndexed { i, db -> s.append("${x(i)},${y(db)} ") }
         s.append("\"/>").append(text(W / 2, 114, "Last minute, dB over noise", "dim", "text-anchor=\"middle\""))
-        return svg(120, "Level of the followed sound over the last minute", s.toString())
+        return svg(120, title, s.toString())
     }
 
     /** Last full pass of a receiver with the signals to check marked. */
@@ -280,6 +282,30 @@ object Charts {
         db.forEachIndexed { i, v -> s.append("${50 + i * (W - 66) / (db.size - 1)},${y(if (v < -119f) lo else v)} ") }
         s.append("\"/>")
         for (hz in markHz) if (hz in got.lowHz..got.highHz) s.append("<path d=\"M${x(hz)} 4 l-5 -4 h10 z\" transform=\"translate(0 4)\" class=\"fill-lead\"/><line x1=\"${x(hz)}\" x2=\"${x(hz)}\" y1=\"8\" y2=\"${h - 40}\" class=\"mark\"/>")
-        return svg(h, "Spectrum", s.toString())
+        return svg(h, "Spectrum", s.toString(), extra = "data-receiver=\"$r\" data-low=\"${got.lowHz}\" data-high=\"${got.highHz}\" data-left=\"50\" data-right=\"${W - 16}\"")
+    }
+
+    /** The live spectrum around the signal being located. */
+    fun locate(v: LocateView): String {
+        val heard = v.columns.filter { it > SignalLocator.NONE }
+        if (heard.isEmpty()) return ""
+        val h = 210
+        // The middle of the noise near the bottom, so the picture holds still.
+        val lo = heard.sorted()[heard.size / 2] - 10
+        val hi = max(heard.max() + 6, lo + 45)
+        fun x(hz: Long) = 20 + ((hz - v.lowHz).toDouble() / (v.highHz - v.lowHz) * (W - 40)).toInt()
+        fun y(db: Float) = 8 + ((hi - db.coerceIn(lo, hi)) / (hi - lo) * (h - 48)).toInt()
+        val s = StringBuilder()
+        for (i in 0..4) {
+            val hz = v.lowHz + (v.highHz - v.lowHz) * (2 * i + 1) / 10
+            s.append("<line x1=\"${x(hz)}\" x2=\"${x(hz)}\" y1=\"8\" y2=\"${h - 40}\" class=\"grid\"/>").append(text(x(hz), h - 24, String.format(Locale.US, "%.2f", hz / 1e6), "dim", "text-anchor=\"middle\""))
+        }
+        val from = x(max(v.hz - v.widthHz / 2, v.lowHz))
+        s.append("<rect x=\"$from\" y=\"8\" width=\"${max(3, x(minOf(v.hz + v.widthHz / 2, v.highHz)) - from)}\" height=\"${h - 48}\" class=\"follow\"/>")
+        s.append(text(W / 2, h - 6, "MHz, live \u00b7 blue band = the signal being measured \u00b7 click another peak to switch to it", "dim", "text-anchor=\"middle\""))
+        s.append("<polyline class=\"trace\" points=\"")
+        v.columns.forEachIndexed { i, db -> if (db > SignalLocator.NONE) s.append("${20 + i * (W - 40) / (v.columns.size - 1)},${y(db)} ") }
+        s.append("\"/>")
+        return svg(h, "Live spectrum around ${v.mhz} MHz", s.toString(), extra = "data-low=\"${v.lowHz}\" data-high=\"${v.highHz}\" data-left=\"20\" data-right=\"${W - 20}\"")
     }
 }

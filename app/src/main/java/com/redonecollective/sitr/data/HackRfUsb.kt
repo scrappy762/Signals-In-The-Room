@@ -7,6 +7,7 @@ import android.hardware.usb.UsbEndpoint
 import android.hardware.usb.UsbInterface
 import android.hardware.usb.UsbManager
 import android.hardware.usb.UsbRequest
+import com.redonecollective.sitr.domain.sdr.HackRfGain
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -51,14 +52,6 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
 
         /** Widest supported filter at or below 75% of the sample rate. */
         fun filterFor(sampleRate: Int): Int = FILTERS.lastOrNull { it <= sampleRate * 3 / 4 } ?: FILTERS.first()
-
-        /** Manual gain split: LNA in 8 dB steps (0–40), VGA in 2 dB steps (0–62). */
-        fun gainSplit(tenthDb: Int): Pair<Int, Int> {
-            val db = (tenthDb / 10).coerceIn(0, 102)
-            val lna = ((db * 4 / 10) / 8 * 8).coerceIn(0, 40)
-            val vga = ((db - lna) / 2 * 2).coerceIn(0, 62)
-            return lna to vga
-        }
 
         private const val TIMEOUT_MS = 1_000L
         /** Same request size and depth RF Analyzer uses, so the receiver always has somewhere to send. */
@@ -164,7 +157,7 @@ class HackRfUsb(private val usb: UsbManager, private val device: UsbDevice) : Sd
 
     override fun setGain(auto: Boolean, tenthDb: Int) {
         // HackRF has no automatic gain; "auto" is a sensible indoor default.
-        val (lna, vga) = if (auto) 24 to 20 else gainSplit(tenthDb)
+        val (lna, vga) = if (auto) 24 to 20 else HackRfGain.split(tenthDb)
         readByte(REQ_SET_LNA_GAIN, index = lna)
         readByte(REQ_SET_VGA_GAIN, index = vga)
         control(REQ_AMP_ENABLE, 0)
