@@ -312,11 +312,12 @@ object DebriefReport {
         battery: List<BatteryMark> = emptyList(),
         droneNear: List<DroneNearMark> = emptyList(),
         quiet: List<QuietMark> = emptyList(),
+        rotations: List<RotationLink> = emptyList(),
     ): String = document(
         devices, fleets, settings, operatorPath, now, places, window,
         customNames, observerNotes, bookmarkedKeys, watchedFleetIds, mineKeys,
         floods, gnss, placeRecords, cameras, trusted, cells, savedCameras, swarms, battery,
-        droneNear, quiet,
+        droneNear, quiet, rotations,
     ).toPlainText()
 
     fun document(
@@ -343,6 +344,7 @@ object DebriefReport {
         battery: List<BatteryMark> = emptyList(),
         droneNear: List<DroneNearMark> = emptyList(),
         quiet: List<QuietMark> = emptyList(),
+        rotations: List<RotationLink> = emptyList(),
     ): DebriefDoc {
         val names = fleets.associate { it.id to it.name }
         val win = window ?: DebriefWindow(now - WINDOW_MS, now)
@@ -635,6 +637,9 @@ object DebriefReport {
             }
             markedMineSection(inWin, customNames, mineKeys, assessed)?.let { body ->
                 add(DebriefSection(next(), LanguageText.text("ui.marked.mine.3"), body))
+            }
+            Rotations.reportBody(rotations, inWin, customNames, mineKeys, observerNotes)?.let { body ->
+                add(DebriefSection(next(), "Bluetooth address changes", body))
             }
             add(
                 DebriefSection(
