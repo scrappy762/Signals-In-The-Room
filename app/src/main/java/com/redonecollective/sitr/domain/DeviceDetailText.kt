@@ -1,6 +1,5 @@
 package com.redonecollective.sitr.domain
 
-import com.redonecollective.sitr.radio.BleAdParser
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -339,7 +338,7 @@ object DeviceDetailText {
                     ),
                     company,
                 )
-                BleAdParser.mfgDecodedFields(rec).forEach { (k, v) -> line(k, v) }
+                AdvPayloadDecoder.decodeManufacturer(rec).forEach { line(it.label, it.value) }
                 if (rec.dataHex.isNotBlank()) {
                     line(
                         LanguageText.text("device.raw", mapOf("n" to (rec.dataHex.length / 2).toString())),

@@ -1,0 +1,432 @@
+#!/usr/bin/python3 -I
+"""SITR radio helper. Runs as root (through pkexec) because monitor mode and raw Bluetooth need it.
+
+Receive only. It never opens a transmit path: Wi-Fi is read from a monitor-mode interface, and Bluetooth
+uses passive scanning, which does not send scan requests.
+
+Payloads stay here. Data frames are cut off after their 802.11 header before anything is passed on, so
+the app only ever sees who is talking to whom.
+
+Output on stdout is a stream of records: 1 byte type, 4 byte big-endian length, then the body.
+  W  one Wi-Fi frame, radiotap header first
+  B  one Bluetooth advertisement
+  S  a status message, JSON
+Commands arrive on stdin, one JSON object per line. When stdin closes, the helper puts the Wi-Fi card
+back the way it was and exits, so the app crashing cannot leave the laptop offline.
+"""
+import argparse
+import json
+import os
+import re
+import select
+import shutil
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C"}
+ETH_P_ALL = 0x0003
+MAX_FRAME = 2400
+IFNAME = re.compile(r"^[A-Za-z0-9_.\-]{1,15}$")
+
+
+def emit(kind, body):
+    data = kind + struct.pack(">I", len(body)) + body
+    view = memoryview(data)
+    while view:
+        view = view[os.write(1, view):]
+
+
+def status(**fields):
+    emit(b"S", json.dumps(fields).encode())
+
+
+def run(*cmd):
+    return subprocess.run(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True, timeout=15)
+
+
+def must(*cmd):
+    done = run(*cmd)
+    if done.returncode != 0:
+        raise RuntimeError("%s: %s" % (" ".join(cmd), done.stdout.strip() or "failed"))
+    return done.stdout
+
+
+# ---------- Wi-Fi ----------
+
+def phy_of(iface):
+    with open("/sys/class/net/%s/phy80211/name" % iface) as f:
+        return f.read().strip()
+
+
+def iface_type(iface):
+    found = re.search(r"^\s*type (\S+)", must("iw", "dev", iface, "info"), re.M)
+    return found.group(1) if found else "managed"
+
+
+def usable_frequencies(phy_info):
+    """Frequencies the card may listen on. On 6 GHz only the channels access points announce on are kept."""
+    out = []
+    for line in phy_info.splitlines():
+        found = re.match(r"\s*\* (\d+)(?:\.\d+)? MHz \[(\d+)\](.*)", line)
+        if not found or "disabled" in found.group(3):
+            continue
+        freq = int(found.group(1))
+        if 5955 <= freq <= 7115 and (freq - 5975) % 80 != 0:
+            continue
+        if 2400 < freq < 7120:
+            out.append(freq)
+    return sorted(set(out))
+
+
+def data_cut(frame):
+    """Length to keep: whole management frames, headers only for data frames, nothing else."""
+    if len(frame) < 8:
+        return 0
+    radiotap = struct.unpack_from("<H", frame, 2)[0]
+    if len(frame) < radiotap + 10:
+        return 0
+    fc0, fc1 = frame[radiotap], frame[radiotap + 1]
+    kind = (fc0 >> 2) & 3
+    if kind == 0:
+        return min(len(frame), MAX_FRAME)
+    if kind == 2:
+        header = 30 if fc1 & 3 == 3 else 24
+        return min(len(frame), radiotap + header)
+    return 0
+
+
+class Wifi:
+    def __init__(self, iface, dwell):
+        self.iface = iface
+        self.dwell = dwell
+        self.sock = None
+        self.changed = False
+        self.unmanaged = False
+        self.was = "managed"
+        self.freqs = []
+        self.at = 0
+        self.locked = None
+        self.next_hop = 0.0
+        self.current = 0
+        self.refused = set()
+        self.last_frame = time.monotonic()
+
+    def start(self):
+        info = must("iw", "phy", phy_of(self.iface), "info")
+        if not re.search(r"^\s*\* monitor\s*$", info, re.M):
+            raise RuntimeError("This Wi-Fi card or its driver does not offer monitor mode.")
+        self.freqs = usable_frequencies(info)
+        if not self.freqs:
+            raise RuntimeError("The Wi-Fi card lists no usable channels.")
+        self.was = iface_type(self.iface)
+        self.changed = True
+        if shutil.which("nmcli", path=ENV["PATH"]):
+            self.unmanaged = run("nmcli", "device", "set", self.iface, "managed", "no").returncode == 0
+        must("ip", "link", "set", self.iface, "down")
+        must("iw", "dev", self.iface, "set", "type", "monitor")
+        must("ip", "link", "set", self.iface, "up")
+        self.sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 8 * 1024 * 1024)
+        self.sock.bind((self.iface, 0))
+        self.sock.setblocking(False)
+        self.hop()
+        status(t="wifi", state="on", iface=self.iface, freqs=self.freqs)
+
+    def tune(self, freq):
+        done = run("iw", "dev", self.iface, "set", "freq", str(freq))
+        if done.returncode != 0:
+            self.refused.add(freq)
+            return False
+        self.current = freq
+        return True
+
+    def hop(self):
+        self.next_hop = time.monotonic() + self.dwell
+        if self.locked:
+            return
+        for _ in range(len(self.freqs)):
+            freq = self.freqs[self.at % len(self.freqs)]
+            self.at += 1
+            if freq not in self.refused and self.tune(freq):
+                return
+        raise RuntimeError("The Wi-Fi card refused every channel.")
+
+    def lock(self, freq):
+        if freq is None:
+            self.locked = None
+            self.hop()
+        elif freq in self.freqs and self.tune(freq):
+            self.locked = freq
+        else:
+            status(t="error", part="wifi", msg="The Wi-Fi card cannot stay on %s MHz." % freq)
+
+    def read(self):
+        for _ in range(400):
+            try:
+                frame = self.sock.recv(4096)
+            except BlockingIOError:
+                return
+            keep = data_cut(frame)
+            if keep:
+                self.last_frame = time.monotonic()
+                emit(b"W", frame[:keep])
+
+    def stop(self):
+        if self.sock:
+            self.sock.close()
+            self.sock = None
+        if not self.changed:
+            return
+        self.changed = False
+        for cmd in (("ip", "link", "set", self.iface, "down"),
+                    ("iw", "dev", self.iface, "set", "type", self.was),
+                    ("ip", "link", "set", self.iface, "up")):
+            try:
+                run(*cmd)
+            except Exception:
+                pass
+        if self.unmanaged:
+            try:
+                run("nmcli", "device", "set", self.iface, "managed", "yes")
+            except Exception:
+                pass
+
+
+# ---------- Bluetooth ----------
+
+HCI_EVENT = 0x04
+EVT_CMD_COMPLETE = 0x0E
+EVT_CMD_STATUS = 0x0F
+EVT_LE_META = 0x3E
+
+
+class Bluetooth:
+    def __init__(self, dev):
+        self.dev = dev
+        self.sock = None
+        self.extended = False
+        self.on = False
+        self.last = time.monotonic()
+
+    def start(self):
+        if not hasattr(socket, "BTPROTO_HCI"):
+            raise RuntimeError("This Python was built without Bluetooth support.")
+        self.sock = socket.socket(socket.AF_BLUETOOTH, socket.SOCK_RAW, socket.BTPROTO_HCI)
+        first = (1 << EVT_CMD_COMPLETE) | (1 << EVT_CMD_STATUS)
+        second = 1 << (EVT_LE_META - 32)
+        self.sock.setsockopt(socket.SOL_HCI, socket.HCI_FILTER,
+                             struct.pack("<IIIH2x", 1 << HCI_EVENT, first, second, 0))
+        self.sock.bind((self.dev,))
+        features = self.command(0x2003)
+        bits = struct.unpack("<Q", features[1:9])[0] if len(features) >= 9 else 0
+        self.extended = bool(bits & (1 << 12))
+        coded = bool(bits & (1 << 11))
+        self.disable()
+        if self.extended:
+            phy = struct.pack("<BHH", 0, 0x00A0, 0x0050)  # passive, 100 ms interval, 50 ms window
+            body = struct.pack("<BBB", 0, 0, 5 if coded else 1) + phy * (2 if coded else 1)
+            self.check(self.command(0x2041, body))
+            self.check(self.command(0x2042, struct.pack("<BBHH", 1, 0, 0, 0)))
+        else:
+            self.check(self.command(0x200B, struct.pack("<BHHBB", 0, 0x00A0, 0x0050, 0, 0)))
+            self.check(self.command(0x200C, struct.pack("<BB", 1, 0)))
+        self.on = True
+        self.sock.setblocking(False)
+        status(t="bt", state="on", dev="hci%d" % self.dev, extended=self.extended)
+
+    def disable(self):
+        # Refused when no scan is running, which is fine.
+        if self.extended:
+            self.command(0x2042, struct.pack("<BBHH", 0, 0, 0, 0))
+        else:
+            self.command(0x200C, struct.pack("<BB", 0, 0))
+
+    @staticmethod
+    def check(reply):
+        if not reply or reply[0] != 0:
+            raise RuntimeError("The Bluetooth adapter refused to scan (code 0x%02X). Turn Bluetooth off and on, "
+                               "then try again." % (reply[0] if reply else 0xFF))
+
+    def command(self, opcode, body=b""):
+        """Send one HCI command and return its reply parameters, starting with the status byte."""
+        self.sock.setblocking(True)
+        self.sock.settimeout(2.0)
+        try:
+            self.sock.send(struct.pack("<BHB", 1, opcode, len(body)) + body)
+        except OSError as e:
+            raise RuntimeError("Bluetooth is off or blocked (%s)." % e.strerror)
+        until = time.monotonic() + 2.0
+        while time.monotonic() < until:
+            try:
+                event = self.sock.recv(512)
+            except socket.timeout:
+                break
+            if len(event) >= 7 and event[1] == EVT_CMD_COMPLETE and struct.unpack_from("<H", event, 4)[0] == opcode:
+                return event[6:]
+            if len(event) >= 7 and event[1] == EVT_CMD_STATUS and struct.unpack_from("<H", event, 5)[0] == opcode:
+                return event[3:4]
+        raise RuntimeError("The Bluetooth adapter did not answer.")
+
+    def read(self):
+        for _ in range(200):
+            try:
+                event = self.sock.recv(1024)
+            except BlockingIOError:
+                return
+            for body in adverts(event):
+                self.last = time.monotonic()
+                emit(b"B", body)
+
+    def stop(self):
+        if not self.sock:
+            return
+        if self.on:
+            self.on = False
+            try:
+                self.disable()
+            except Exception:
+                pass
+        self.sock.close()
+        self.sock = None
+
+
+def adverts(event):
+    """Advertisements in one HCI event, in one layout for old and new adapters.
+
+    Body: event type u16, address type u8, address 6 bytes (as on the air), primary PHY u8,
+    secondary PHY u8, TX power i8 (127 = not given), RSSI i8, then the advertising data.
+    """
+    out = []
+    if len(event) < 5 or event[1] != EVT_LE_META:
+        return out
+    sub, count, at = event[3], event[4], 5
+    try:
+        for _ in range(count):
+            if sub == 0x02:
+                kind, addr_type = event[at], event[at + 1]
+                addr = event[at + 2:at + 8]
+                size = event[at + 8]
+                data = event[at + 9:at + 9 + size]
+                rssi = struct.unpack_from("<b", event, at + 9 + size)[0]
+                at += 10 + size
+                # Same bits as the extended report: 1 connectable, 2 scannable, 8 scan response, 16 legacy.
+                flags = {0: 0x13, 1: 0x15, 2: 0x12, 3: 0x10, 4: 0x1A}.get(kind, 0x10)
+                out.append(struct.pack("<HB", flags, addr_type) + addr + struct.pack("<BBbb", 1, 0, 127, rssi) + data)
+            elif sub == 0x0D:
+                flags, addr_type = struct.unpack_from("<HB", event, at)
+                addr = event[at + 3:at + 9]
+                primary, secondary, _sid, tx, rssi = struct.unpack_from("<BBBbb", event, at + 9)
+                size = event[at + 23]
+                data = event[at + 24:at + 24 + size]
+                at += 24 + size
+                out.append(struct.pack("<HB", flags, addr_type) + addr +
+                           struct.pack("<BBbb", primary, secondary, tx, rssi) + data)
+    except (IndexError, struct.error):
+        pass
+    return out
+
+
+# ---------- main loop ----------
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--wifi", default="")
+    parser.add_argument("--bt", type=int, default=-1)
+    parser.add_argument("--dwell-ms", type=int, default=250)
+    args = parser.parse_args()
+    if args.wifi and not IFNAME.match(args.wifi):
+        parser.error("bad interface name")
+
+    def quit_now(_sig, _frame):
+        raise SystemExit(0)
+
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, quit_now)
+    signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+
+    wifi = bt = None
+    try:
+        if args.wifi:
+            wifi = Wifi(args.wifi, max(50, min(5000, args.dwell_ms)) / 1000.0)
+            try:
+                wifi.start()
+            except Exception as e:
+                wifi.stop()
+                wifi = None
+                status(t="error", part="wifi", msg=str(e))
+        if args.bt >= 0:
+            bt = Bluetooth(args.bt)
+            try:
+                bt.start()
+            except Exception as e:
+                bt.stop()
+                bt = None
+                status(t="error", part="bt", msg=str(e))
+        if not wifi and not bt:
+            return
+        pending = b""
+        next_status = 0.0
+        while wifi or bt:
+            now = time.monotonic()
+            if now >= next_status:
+                next_status = now + 1.0
+                status(t="tick", freq=wifi.current if wifi else 0, locked=bool(wifi and wifi.locked),
+                       wifi_quiet=round(now - wifi.last_frame) if wifi else -1,
+                       bt_quiet=round(now - bt.last) if bt else -1)
+            waits = [0]
+            if wifi:
+                waits.append(wifi.sock)
+            if bt:
+                waits.append(bt.sock)
+            until = min(next_status, wifi.next_hop if wifi else next_status)
+            ready, _, _ = select.select(waits, [], [], max(0.0, until - now))
+            if 0 in ready:
+                chunk = os.read(0, 4096)
+                if not chunk:
+                    return
+                pending = (pending + chunk)[-65536:]
+                while b"\n" in pending:
+                    line, pending = pending.split(b"\n", 1)
+                    try:
+                        cmd = json.loads(line)
+                    except ValueError:
+                        continue
+                    if cmd.get("c") == "stop":
+                        return
+                    if cmd.get("c") == "lock" and wifi:
+                        freq = cmd.get("freq")
+                        wifi.lock(freq if isinstance(freq, int) else None)
+            if wifi and wifi.sock in ready:
+                try:
+                    wifi.read()
+                except OSError as e:
+                    status(t="error", part="wifi", msg="The Wi-Fi card stopped: %s." % e.strerror)
+                    wifi.stop()
+                    wifi = None
+            if bt and bt.sock in ready:
+                try:
+                    bt.read()
+                except OSError as e:
+                    status(t="error", part="bt", msg="Bluetooth stopped: %s." % e.strerror)
+                    bt.stop()
+                    bt = None
+            if wifi and time.monotonic() >= wifi.next_hop:
+                wifi.hop()
+    except BrokenPipeError:
+        pass
+    except RuntimeError as e:
+        status(t="error", part="wifi", msg=str(e))
+    finally:
+        if bt:
+            bt.stop()
+        if wifi:
+            wifi.stop()
+
+
+if __name__ == "__main__":
+    main()
