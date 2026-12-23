@@ -12,17 +12,22 @@ import android.os.Build
 import androidx.core.content.ContextCompat
 import com.redonecollective.sitr.data.HackRfUsb
 import com.redonecollective.sitr.data.RtlTcpClient
+import com.redonecollective.sitr.data.SdrLocator
 import com.redonecollective.sitr.data.SdrSource
 import com.redonecollective.sitr.data.SdrStore
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.Fft
+import com.redonecollective.sitr.domain.sdr.Locate
+import com.redonecollective.sitr.domain.sdr.LocateTarget
+import com.redonecollective.sitr.domain.sdr.LocateView
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,6 +44,8 @@ data class SdrUi(
     val connecting: Boolean = false,
     val tuner: String = "",
     val sweeping: Boolean = false,
+    /** Staying on one signal to walk it down. A scan in progress waits. */
+    val locating: Boolean = false,
     val preset: SdrSweep.Preset = SdrSweep.Preset.FULL,
     val gainAuto: Boolean = true,
     /** Manual gain in tenths of a dB. */
@@ -77,10 +84,17 @@ class SdrController(
     private var hackrf: HackRfUsb? = null
     private var source: SdrSource? = null
     private var job: Job? = null
+    @Volatile private var finder: SdrLocator? = null
+    /** The scan was running when locating began, so it carries on afterwards. */
+    private var scanWaits = false
     private val r: ReceiverSource get() = _ui.value.receiver
 
     private val _ui = MutableStateFlow(SdrUi())
     val ui: StateFlow<SdrUi> = _ui.asStateFlow()
+
+    private val _located = MutableStateFlow<LocateView?>(null)
+    /** The live reading of the signal being located. Null when not locating, or before the first reading. */
+    val located: StateFlow<LocateView?> = _located.asStateFlow()
 
     val isWide: Boolean get() = _ui.value.receiver == ReceiverSource.SDR_1M_6G
     private val cfg: SdrSweep.Config get() = if (isWide) SdrSweep.HACKRF else SdrSweep.RTL
@@ -275,24 +289,30 @@ class SdrController(
     fun setGain(auto: Boolean, tenthDb: Int) {
         _ui.update { it.copy(gainAuto = auto, gainTenthDb = tenthDb) }
         val radio = source
-        if (_ui.value.connected && radio != null) scope.launch(Dispatchers.IO) { runCatching { radio.setGain(auto, tenthDb) } }
+        // Locating sets the gain itself. The next scan takes this one up.
+        if (_ui.value.connected && !_ui.value.locating && radio != null) scope.launch(Dispatchers.IO) { runCatching { radio.setGain(auto, tenthDb) } }
     }
 
     fun setThreshold(snrDb: Float) = _ui.update { it.copy(snrDb = snrDb) }
 
     fun start() {
-        if (job?.isActive == true || !_ui.value.connected) return
+        if (_ui.value.sweeping || !_ui.value.connected) return
         val radio = source ?: return
+        val before = job
+        scanWaits = false
         val c = cfg
         val spans = _ui.value.preset.spans(range)
         val steps = SdrSweep.steps(spans, c)
         if (steps.isEmpty()) return
         val low = spans.minOf { it.first }
         val high = spans.maxOf { it.second }
-        _ui.update { it.copy(sweeping = true, spanLowHz = low, spanHighHz = high, spectrum = FloatArray(COLUMNS) { -120f }, message = null) }
+        _ui.update { it.copy(sweeping = true, locating = false, spanLowHz = low, spanHighHz = high, spectrum = FloatArray(COLUMNS) { -120f }, message = null) }
         // Fixed for this scan, so a receiver picked mid-capture can't be given these signals.
         val scanned = r
         job = scope.launch(Dispatchers.Default) {
+            // Two readers would each get half of the samples.
+            before?.cancelAndJoin()
+            _located.value = null
             withContext(Dispatchers.IO) { store.beginScan(System.currentTimeMillis(), openSitId()) }
             val fft = Fft(c.fftSize)
             val frameBytes = c.fftSize * 2
@@ -303,6 +323,12 @@ class SdrController(
             // At 20 MS/s the HackRF fills buffers ten times faster, so more is dropped after each retune.
             val settle = if (c.signedSamples) SETTLE_BYTES * 4 else SETTLE_BYTES
             try {
+                // Locating may have left the receiver at another rate and gain.
+                withContext(Dispatchers.IO) {
+                    val s = _ui.value
+                    radio.setSampleRate(c.sampleRate)
+                    radio.setGain(s.gainAuto, s.gainTenthDb)
+                }
                 while (isActive) {
                     val columns = FloatArray(COLUMNS) { -120f }
                     for ((i, center) in steps.withIndex()) {
@@ -357,10 +383,65 @@ class SdrController(
     }
 
     fun stop() {
+        // Kept, so that whatever comes next can wait until this one has let go of the receiver.
         job?.cancel()
-        job = null
+        scanWaits = false
         store.saveSoon()
-        _ui.update { it.copy(sweeping = false) }
+        _located.value = null
+        _ui.update { it.copy(sweeping = false, locating = false) }
+    }
+
+    /** Locates the signal at a tap on the chart, or watches the place itself when none was heard there. */
+    fun locateAt(hz: Long, reachHz: Long) {
+        val s = _ui.value
+        val column = (s.spanHighHz - s.spanLowHz) / COLUMNS
+        locate(Locate.pick(s.detections, hz, reachHz, column, cfg.binHz))
+    }
+
+    fun locate(d: SdrSweep.Detection) = locate(Locate.of(d, cfg.binHz))
+
+    /** Switches to another signal in the live view. */
+    fun follow(hz: Long) {
+        val v = _located.value ?: return
+        finder?.follow(Locate.near(hz.coerceIn(v.lowHz, v.highHz), v.highHz - v.lowHz))
+    }
+
+    private fun locate(target: LocateTarget) {
+        val radio = source
+        if (!_ui.value.connected || radio == null) {
+            _ui.update { it.copy(message = "Connect the receiver first, then tap the signal again.") }
+            return
+        }
+        val before = job
+        val wide = isWide
+        scanWaits = scanWaits || _ui.value.sweeping
+        _located.value = null
+        _ui.update { it.copy(sweeping = false, locating = true, message = null) }
+        store.saveSoon()
+        job = scope.launch(Dispatchers.IO) {
+            before?.cancelAndJoin()
+            val mine = coroutineContext[Job]
+            try {
+                val f = SdrLocator(radio, wide, target)
+                finder = f
+                f.run({ isActive }) { if (isActive && job === mine) _located.value = it }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (isActive) {
+                    scanWaits = false
+                    _located.value = null
+                    _ui.update { it.copy(locating = false, message = "Locating stopped: ${e.message ?: "receiver disconnected"}", connected = radio.connected) }
+                }
+            }
+        }
+    }
+
+    fun stopLocating() {
+        if (!_ui.value.locating) return
+        val scan = scanWaits
+        stop()
+        if (scan) start()
     }
 
     /** Current signals become the baseline (outside or hallway); later sweeps mark new or stronger ones. */
