@@ -33,6 +33,7 @@ import com.redonecollective.sitr.data.GnssRawFiles
 import com.redonecollective.sitr.data.LogStore
 import com.redonecollective.sitr.data.MapKeyStore
 import com.redonecollective.sitr.data.PlaceStore
+import com.redonecollective.sitr.data.SdrStore
 import com.redonecollective.sitr.data.SitStore
 import com.redonecollective.sitr.data.TrustedNetworkStore
 import com.redonecollective.sitr.domain.BatteryFloorLive
@@ -89,6 +90,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -110,6 +112,9 @@ class SitrApp : Application() {
     lateinit var logs: LogStore
         private set
     lateinit var sits: SitStore
+        private set
+    /** External SDR results, saved with their sweep. */
+    lateinit var sdrResults: SdrStore
         private set
     lateinit var places: PlaceStore
     lateinit var aircraft: AircraftStore
@@ -844,6 +849,7 @@ class SitrApp : Application() {
         devices = DeviceStore()
         logs = LogStore(this)
         sits = SitStore(this, scope)
+        sdrResults = SdrStore(File(filesDir, "sdr"), scope)
         sits.watchPathCameras { cameraReport()?.near }
         places = PlaceStore(File(filesDir, "place-memory.json"))
         aircraft = AircraftStore(File(filesDir, "aircraft-history.json"))
@@ -871,6 +877,10 @@ class SitrApp : Application() {
                 config.settings.loggingEnabled,
             )
             sits.load()
+            withContext(Dispatchers.IO) {
+                sdrResults.load(sits.openSitId())
+                sdrResults.prune(sits::exists)
+            }
             val (friendly, notes) = sits.openMarks()
             sessionFriendly.value += friendly
             sessionNotes.value += notes
@@ -884,6 +894,7 @@ class SitrApp : Application() {
             wifiFlood.setSitOpen(sitOpen)
         }
         sits.startFlusher()
+        sdrResults.startFlusher()
         places.startFlusher(scope)
         aircraft.startFlusher(scope)
         trusted.startFlusher()
@@ -1038,19 +1049,30 @@ class SitrApp : Application() {
     /** Same start the Reports button uses. False when a sit is already open. */
     suspend fun startNamedSit(name: String, heardSince: Long = 0L, stationary: Boolean = false): Boolean {
         val heard = devices.devices.value.filter { !it.gone && it.lastSeen >= heardSince }
-        return sits.start(
+        val started = sits.start(
             name, heard, config.fleets, config.watchlist,
             stationary = stationary,
             friendly = sessionFriendly.value,
             notes = sessionNotes.value,
-        ) != null
+        ) ?: return false
+        withContext(Dispatchers.IO) { sdrResults.begin(started.id) }
+        return true
     }
 
     /** Same end the Reports button uses, including a drone-near span that is still open. */
     suspend fun endOpenSit(): Boolean {
         val closing = droneNear.closeOpen(System.currentTimeMillis())
         sits.noteNear(closing)
-        return sits.end(config.fleets) != null
+        val ended = sits.end(config.fleets) != null
+        // Ending a sweep can drop the oldest one.
+        pruneSdrResults()
+        return ended
+    }
+
+    /** Removes SDR results whose sweep is gone. */
+    suspend fun pruneSdrResults() = withContext(Dispatchers.IO) {
+        sdrResults.flush()
+        sdrResults.prune(sits::exists)
     }
 
     fun systemLocationOn(): Boolean {

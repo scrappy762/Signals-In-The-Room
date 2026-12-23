@@ -466,8 +466,10 @@ Each build is numbered automatically (`SITR-0.1.N`) and installs over the previo
   methods, and spyware.
 - **Identification is not confirmation.** A listed channel, high-threat band or signature match is a
   lead to confirm, not proof of surveillance.
-- SDR results are held in memory for the current Sweep and are lost if the app closes before the report
-  is made.
+- SDR results are saved on the phone with the Sweep that was recording, every few seconds and at the end of
+  each scan, so a report can be made after the app closes. Signals scanned with no Sweep recording are
+  saved too, but starting a Sweep clears them. Network Check results are still held in memory and are lost
+  if the app closes before the report is made.
 
 ---
 
@@ -638,7 +640,7 @@ from those documented in the open-source [AirGuard](https://github.com/seemoo-la
 
 - SDR baseline is a separate tap ("Use as baseline"); planned to happen automatically during a Baseline sweep.
 - The Compare PDF covers phone radios only; an RF new/stronger table is planned.
-- SDR results are kept in memory for the current Sweep; saving them with each Sweep is planned.
+- Network Check results are kept in memory for the current Sweep; saving them with each Sweep is planned.
 - Light "cover" theme pending device screenshots.
 - Release builds signed with a Red One key, published on the GitHub Releases page.
 - Pluto-type (AD9363) receivers: possible, not started.
