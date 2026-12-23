@@ -68,6 +68,7 @@ It is one layer of an inspection, not the whole inspection.
 | **Bluetooth pairing-flood alerts** | Flags bursts of fake Bluetooth pairing requests. |
 | **External SDR spectrum scans** | With a USB receiver: scans the spectrum, finds signals above the noise floor and ranks them against the TSCM frequency plan. |
 | **Baseline vs room** | Record outside the room, then inside, and see what is new or stronger in the room. |
+| **Changed Bluetooth addresses** | In a Static Sweep, links an address that goes silent to the new one that likely took over, with a confidence level. |
 | **Reports** | PDF and text reports with no app or company branding, plus raw data (CSV, JSON lines, map files). |
 | **Email** | Report plus raw data attached in one email (queued in the outbox until the phone is online). |
 | **Offline maps** | Your path and findings drawn over a map file stored on the phone. |
@@ -202,6 +203,27 @@ Tips:
 - Note which phones in the room were in use. Cellular uplink hits are only meaningful if no phone was
   transmitting.
 - Anything flagged is a lead: confirm it with a spectrum analyzer and a physical search.
+
+### Matching devices that change their Bluetooth address
+
+Phones, watches, earbuds and many tags change their Bluetooth address, often about every 15 minutes, so
+one phone can look like several devices. During a room sweep or baseline started in **Static Sweep**, put
+the phone down and leave it still for about **45 minutes**. SITR then links an address that goes silent to
+the new address that likely took over, using three clues together:
+
+- **Timing:** the new address appears within 90 seconds of the old one going silent.
+- **Signal level:** the average over about a minute before and after is close. One reading is never enough.
+- **Broadcast details:** manufacturer data, services, name, transmit power and broadcast rate.
+
+Each match is **High** or **Medium** confidence. When two or more devices fit about as well (similar phones
+side by side), the change is reported as not matched. If the old address is heard again, the match is taken
+back. If the level of the other radios shifts at the same time, the phone was probably moved, and signal
+level is not used.
+
+Matches are never merged. Every address keeps its own row and still counts and alerts on its own. A new
+address of a device you marked friendly shows **Likely friendly** and stays on the live list until you mark
+it too, because a wrong match must not hide a real device. Notes carry over the same way. Matches are on the
+sweep strip (**View**), on the device page, and in the report under **Bluetooth address changes**.
 
 ### Route or vehicle (Mobile Survey)
 
