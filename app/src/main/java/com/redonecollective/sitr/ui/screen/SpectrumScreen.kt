@@ -59,20 +59,8 @@ import java.util.Locale
 /** External SDR sweep for the receiver picked in Settings. Receive-only. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource, locked: Boolean = false) {
+fun SpectrumScreen(sdr: SdrController, receiver: ReceiverSource) {
     LaunchedEffect(receiver) { sdr.setReceiver(receiver) }
-    if (locked) {
-        Column(Modifier.fillMaxSize().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Subscription needed", style = MaterialTheme.typography.titleLarge)
-            Text(
-                "External receivers need an active yearly subscription. Open Settings \u2192 Activation to check in " +
-                    "or scan your activation code. Phone scanning and Network Check keep working without one.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        return
-    }
     val ui by sdr.ui.collectAsStateWithLifecycle()
     val wide = ui.receiver == ReceiverSource.SDR_1M_6G
     val rangeText = if (wide) "1 MHz \u2013 6 GHz" else "24 MHz \u2013 1.7 GHz"
