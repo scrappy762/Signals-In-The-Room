@@ -13,9 +13,11 @@ import androidx.core.content.ContextCompat
 import com.redonecollective.sitr.data.HackRfUsb
 import com.redonecollective.sitr.data.RtlTcpClient
 import com.redonecollective.sitr.data.SdrSource
+import com.redonecollective.sitr.data.SdrStore
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.TscmFrequencyPlan
 import com.redonecollective.sitr.domain.sdr.Fft
+import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +26,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -56,7 +60,12 @@ data class SdrUi(
  * External SDR sweep. Drives either the 24 MHz – 1.7 GHz receiver (through the Rtl-sdr driver app)
  * or the 1 MHz – 6 GHz receiver (HackRF over USB). Receive-only: neither is ever set to transmit.
  */
-class SdrController(private val scope: CoroutineScope, private val context: Context) {
+class SdrController(
+    private val scope: CoroutineScope,
+    private val context: Context,
+    private val store: SdrStore,
+    private val openSitId: () -> String?,
+) {
     companion object {
         const val LOCKED_MESSAGE = "External receivers need an active subscription. Open Settings \u2192 Activation."
         const val COLUMNS = 720
@@ -69,36 +78,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
     private var hackrf: HackRfUsb? = null
     private var source: SdrSource? = null
     private var job: Job? = null
-    /** Each receiver keeps its own results, so switching receivers mid-sweep loses nothing. */
-    private class Store {
-        var raw: List<SdrSweep.Detection> = emptyList()
-        var baseline: List<SdrSweep.Detection>? = null
-        var sweeps: Int = 0
-        var preset: SdrSweep.Preset = SdrSweep.Preset.FULL
-        /** Last complete pass, for the report chart. */
-        var spectrum: FloatArray? = null
-        var lowHz: Long = 0L
-        var highHz: Long = 0L
-        /** Hardware name reported when it connected, for the operator summary. */
-        var tuner: String = ""
-    }
-
-    /** Same signal across scans: wider for the 20 MS/s receiver's coarser bins. */
-    private fun mergeHzFor(c: SdrSweep.Config): Long = maxOf(SdrSweep.MERGE_HZ, (2 * c.binHz).toLong())
-
-    private fun baselineTolFor(c: SdrSweep.Config): Long = maxOf(SdrSweep.MERGE_HZ, (3 * c.binHz).toLong())
-
-    private val stores = HashMap<ReceiverSource, Store>()
-
-    private fun storeFor(r: ReceiverSource): Store = synchronized(stores) { stores.getOrPut(r) { Store() } }
-
-    private var raw: List<SdrSweep.Detection>
-        get() = storeFor(_ui.value.receiver).raw
-        set(v) { storeFor(_ui.value.receiver).raw = v }
-
-    private var baseline: List<SdrSweep.Detection>?
-        get() = storeFor(_ui.value.receiver).baseline
-        set(v) { storeFor(_ui.value.receiver).baseline = v }
+    private val r: ReceiverSource get() = _ui.value.receiver
 
     private val _ui = MutableStateFlow(SdrUi())
     val ui: StateFlow<SdrUi> = _ui.asStateFlow()
@@ -110,11 +90,12 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
     private val rangeLabel: String
         get() = if (isWide) "1 MHz \u2013 6 GHz" else "24 MHz \u2013 1.7 GHz"
 
+    val saved: StateFlow<SdrStore.Status> get() = store.status
+
     /** Follows the receiver picked in Settings. Switching drops any open connection. */
     fun setReceiver(receiver: ReceiverSource) {
         if (receiver == _ui.value.receiver || !receiver.isSdr) return
         disconnect()
-        val st = storeFor(receiver)
         _ui.update {
             SdrUi(
                 receiver = receiver,
@@ -122,26 +103,29 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
                 gainTenthDb = it.gainTenthDb,
                 // The 20 MS/s receiver needs a higher threshold to keep noise out.
                 snrDb = if (receiver == ReceiverSource.SDR_1M_6G) 14f else 10f,
-                preset = st.preset,
-                sweeps = st.sweeps,
-                baselineSet = st.baseline != null,
-                detections = SdrSweep.compare(st.raw, st.baseline, baselineTolFor(cfgFor(receiver))),
             )
         }
+        showStored()
     }
 
-    /**
-     * A new recorded sweep (session) started: earlier signal lists are cleared on every receiver so the
-     * report only holds this sweep. Baselines are kept, so one taken outside still applies to the room.
-     */
-    fun newSession() {
-        synchronized(stores) {
-            for (st in stores.values) {
-                st.raw = emptyList()
-                st.sweeps = 0
-            }
+    init {
+        // Saved results arriving at launch, and a new or deleted sweep, replace what is on screen.
+        scope.launch { store.status.map { it.resets }.distinctUntilChanged().collect { showStored() } }
+    }
+
+    private fun showStored() {
+        val st = store.results().of(r)
+        val shown = store.results().compared(r)
+        _ui.update {
+            val base = it.copy(detections = shown, sweeps = st.sweeps, baselineSet = st.baseline != null)
+            // A scan in progress keeps its own chart and range.
+            if (it.sweeping) base else base.copy(
+                preset = st.preset,
+                spectrum = st.spectrum.toFloatArray(),
+                spanLowHz = st.lowHz,
+                spanHighHz = st.highHz,
+            )
         }
-        _ui.update { it.copy(detections = emptyList(), sweeps = 0) }
     }
 
     fun driverUri(): String = RtlTcpClient.driverUri(SdrSweep.SAMPLE_RATE)
@@ -233,7 +217,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
             result.onSuccess { radio ->
                 hackrf = radio
                 source = radio
-                storeFor(_ui.value.receiver).tuner = radio.name
+                store.update(r) { it.copy(tuner = radio.name) }
                 _ui.update { it.copy(connected = true, connecting = false, tuner = radio.name, message = null) }
             }.onFailure { e ->
                 _ui.update { it.copy(connected = false, connecting = false, message = e.message ?: "Could not open the receiver.") }
@@ -276,7 +260,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
             }
             if (ok) {
                 source = rtl
-                storeFor(_ui.value.receiver).tuner = rtl.tuner
+                store.update(r) { it.copy(tuner = rtl.tuner) }
             }
             _ui.update {
                 if (ok) it.copy(connected = true, connecting = false, tuner = rtl.tuner, message = null)
@@ -295,7 +279,7 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
     }
 
     fun setPreset(preset: SdrSweep.Preset) {
-        storeFor(_ui.value.receiver).preset = preset
+        store.update(r) { it.copy(preset = preset) }
         _ui.update { it.copy(preset = preset) }
         if (_ui.value.sweeping) { stop(); start() }
     }
@@ -319,7 +303,10 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
         val low = spans.minOf { it.first }
         val high = spans.maxOf { it.second }
         _ui.update { it.copy(sweeping = true, spanLowHz = low, spanHighHz = high, spectrum = FloatArray(COLUMNS) { -120f }, message = null) }
+        // Fixed for this scan, so a receiver picked mid-capture can't be given these signals.
+        val scanned = r
         job = scope.launch(Dispatchers.Default) {
+            withContext(Dispatchers.IO) { store.beginScan(System.currentTimeMillis(), openSitId()) }
             val fft = Fft(c.fftSize)
             val frameBytes = c.fftSize * 2
             val buf = ByteArray(frameBytes * FRAMES)
@@ -349,9 +336,13 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
                             if (db[bin] > columns[col]) columns[col] = db[bin]
                         }
                         val threshold = _ui.value.snrDb
-                        raw = SdrSweep.merge(raw, SdrSweep.peaks(center, db, threshold, c), System.currentTimeMillis(), mergeHzFor(c))
+                        val peaks = SdrSweep.peaks(center, db, threshold, c)
+                        val now = System.currentTimeMillis()
+                        if (peaks.isNotEmpty()) {
+                            store.update(scanned) { it.copy(raw = SdrSweep.merge(it.raw, peaks, now, SdrResults.mergeHzFor(c))) }
+                        }
                         if (i % 8 == 0 || i == steps.lastIndex) {
-                            val shown = SdrSweep.compare(raw, baseline, baselineTolFor(c))
+                            val shown = store.results().compared(scanned)
                             _ui.update {
                                 it.copy(
                                     currentHz = center,
@@ -362,17 +353,17 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
                             }
                         }
                     }
-                    storeFor(_ui.value.receiver).apply {
-                        sweeps += 1
-                        spectrum = columns.copyOf()
-                        lowHz = low
-                        highHz = high
+                    if (!isActive) break
+                    store.update(scanned) {
+                        it.copy(sweeps = it.sweeps + 1, spectrum = columns.toList(), lowHz = low, highHz = high)
                     }
+                    store.saveSoon()
                     _ui.update { it.copy(sweeps = it.sweeps + 1) }
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                store.saveSoon()
                 _ui.update { it.copy(sweeping = false, message = "Sweep stopped: ${e.message ?: "receiver disconnected"}", connected = radio.connected) }
             }
         }
@@ -381,80 +372,27 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
     fun stop() {
         job?.cancel()
         job = null
+        store.saveSoon()
         _ui.update { it.copy(sweeping = false) }
     }
 
     /** Current signals become the baseline (outside or hallway); later sweeps mark new or stronger ones. */
     fun setBaseline() {
-        baseline = raw
-        raw = emptyList()
-        storeFor(_ui.value.receiver).sweeps = 0
+        store.update(r) { it.copy(baseline = it.raw, raw = emptyList(), sweeps = 0) }
+        store.saveSoon()
         _ui.update { it.copy(baselineSet = true, detections = emptyList(), sweeps = 0, message = "Baseline saved. Now scan the room.") }
     }
 
     fun clearBaseline() {
-        baseline = null
-        _ui.update { it.copy(baselineSet = false, detections = SdrSweep.compare(raw, null)) }
+        val left = store.update(r) { it.copy(baseline = null) }
+        store.saveSoon()
+        _ui.update { it.copy(baselineSet = false, detections = left.compared(r)) }
     }
 
     fun clearResults() {
-        raw = emptyList()
-        storeFor(_ui.value.receiver).sweeps = 0
+        store.update(r) { it.copy(raw = emptyList(), sweeps = 0) }
+        store.saveSoon()
         _ui.update { it.copy(detections = emptyList(), sweeps = 0) }
-    }
-
-    private fun cfgFor(r: ReceiverSource) = if (r == ReceiverSource.SDR_1M_6G) SdrSweep.HACKRF else SdrSweep.RTL
-
-    private fun rangeFor(r: ReceiverSource) = if (r == ReceiverSource.SDR_1M_6G) "1 MHz \u2013 6 GHz" else "24 MHz \u2013 1.7 GHz"
-
-    private val sdrReceivers = listOf(ReceiverSource.SDR_24M_1_7G, ReceiverSource.SDR_1M_6G)
-
-    /** One report section per receiver that has results this sweep: title, text copy, PDF layout. */
-    fun reportSections(): List<Triple<String, String, com.redonecollective.sitr.domain.RfReport>> = sdrReceivers.mapNotNull { r ->
-        val st = storeFor(r)
-        if (st.raw.isEmpty()) return@mapNotNull null
-        val c = cfgFor(r)
-        val (body, rf) = SdrSweep.reportModel(
-            SdrSweep.compare(st.raw, st.baseline, baselineTolFor(c)),
-            st.baseline != null,
-            st.preset.label,
-            st.sweeps.coerceAtLeast(1),
-            receiverLabel = "External SDR, ${rangeFor(r)}",
-            spurHz = c.spurHz,
-            rangeLabel = rangeFor(r),
-            spectrum = st.spectrum,
-            lowHz = st.lowHz,
-            highHz = st.highHz,
-        ) ?: return@mapNotNull null
-        Triple("RF spectrum sweep \u2014 ${rangeFor(r)}", body, rf)
-    }
-
-    /** What each receiver used in this Sweep contributes to the operator summary. */
-    fun operatorInputs(): List<com.redonecollective.sitr.domain.OperatorSummary.SdrInput> = sdrReceivers.mapNotNull { r ->
-        val st = storeFor(r)
-        if (st.sweeps <= 0 && st.raw.isEmpty()) return@mapNotNull null
-        val rows = reportSections().firstOrNull { it.first.endsWith(rangeFor(r)) }?.third?.rows.orEmpty()
-        com.redonecollective.sitr.domain.OperatorSummary.SdrInput(
-            rangeLabel = rangeFor(r),
-            tuner = st.tuner,
-            sweeps = st.sweeps.coerceAtLeast(if (st.raw.isEmpty()) 0 else 1),
-            baselineUsed = st.baseline != null,
-            rows = rows,
-        )
-    }
-
-    /** Range labels of the receivers not used in this Sweep. */
-    fun unusedLabels(): List<String> = sdrReceivers.filter { r ->
-        val st = storeFor(r)
-        st.sweeps <= 0 && st.raw.isEmpty()
-    }.map { "External SDR ${rangeFor(it)}" }
-
-    /** One signal list per receiver with results, for email: file tag to CSV text. */
-    fun csvFiles(): List<Pair<String, String>> = sdrReceivers.mapNotNull { r ->
-        val st = storeFor(r)
-        if (st.raw.isEmpty()) return@mapNotNull null
-        val tag = if (r == ReceiverSource.SDR_1M_6G) "1M-6G" else "24M-1.7G"
-        tag to SdrSweep.csv(SdrSweep.compare(st.raw, st.baseline, baselineTolFor(cfgFor(r))), st.baseline != null, cfgFor(r).spurHz)
     }
 
     fun suggestedCsvName(): String {
@@ -464,7 +402,8 @@ class SdrController(private val scope: CoroutineScope, private val context: Cont
     }
 
     fun writeCsv(uri: Uri) {
-        val text = SdrSweep.csv(SdrSweep.compare(raw, baseline), baseline != null, cfg.spurHz)
+        val held = store.results()
+        val text = SdrSweep.csv(held.compared(r), held.of(r).baseline != null, cfg.spurHz)
         scope.launch(Dispatchers.IO) {
             val ok = runCatching {
                 context.contentResolver.openOutputStream(uri)?.use { it.write(text.toByteArray()) } != null

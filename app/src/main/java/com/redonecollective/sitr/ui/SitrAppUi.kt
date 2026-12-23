@@ -1001,7 +1001,15 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             composable("filters") { FiltersScreen(state, vm) }
             composable("sdr") {
                 val activationNow by vm.activation.collectAsStateWithLifecycle()
-                SpectrumScreen(vm.sdr, state.settings.receiver, locked = !activationNow.unlocked)
+                val savedSdr by vm.sdr.saved.collectAsStateWithLifecycle()
+                SpectrumScreen(
+                    vm.sdr,
+                    state.settings.receiver,
+                    locked = !activationNow.unlocked,
+                    savedWith = (listOfNotNull(state.sit.open) + state.sit.closed)
+                        .firstOrNull { it.id == savedSdr.sitId }?.name,
+                    saveFailed = savedSdr.saveFailed,
+                )
             }
             composable("net") {
                 NetworkCheckScreen(

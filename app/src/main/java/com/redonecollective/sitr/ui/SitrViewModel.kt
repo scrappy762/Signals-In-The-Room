@@ -21,6 +21,7 @@ import com.redonecollective.sitr.domain.LiveSearch
 import com.redonecollective.sitr.domain.TrackerRing
 import com.redonecollective.sitr.radio.TrackerRinger
 import com.redonecollective.sitr.domain.OperatorSummary
+import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.domain.FriendlyDevice
 import com.redonecollective.sitr.data.ActivationWorker
@@ -1193,7 +1194,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** External 24 MHz – 1.7 GHz receiver sweep. */
-    val sdr = SdrController(viewModelScope, app)
+    val sdr = SdrController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
     val net = NetworkCheckController(viewModelScope, app)
 
     // ---------- yearly activation for the external receivers ----------
@@ -2431,7 +2432,6 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val restarted = scanHold.value != null
         if (restarted) startLiveScan()
         val heardSince = if (restarted) scanStartedAt else 0L
-        sdr.newSession()
         net.newSession()
         viewModelScope.launch {
             app.startNamedSit(name, heardSince, stationary)
@@ -2451,11 +2451,17 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteSit(id: String) {
-        viewModelScope.launch { app.sits.delete(id) }
+        viewModelScope.launch {
+            app.sits.delete(id)
+            app.pruneSdrResults()
+        }
     }
 
     fun deleteAllSits() {
-        viewModelScope.launch { app.sits.deleteAllClosed() }
+        viewModelScope.launch {
+            app.sits.deleteAllClosed()
+            app.pruneSdrResults()
+        }
     }
 
     fun selectSit(id: String?) {
@@ -4687,7 +4693,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
                 }
-                for ((tag, text) in sdr.csvFiles()) {
+                for ((tag, text) in reportSdr().csvFiles()) {
                     val f = File(dataDir, "TSCM-Sweep-sdr-$tag-$stamp.csv")
                     withContext(Dispatchers.IO) { f.writeText(text) }
                     files += f
@@ -4818,6 +4824,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val fleets = app.config.fleets
         val now = System.currentTimeMillis()
         val source = app.sits.debriefSource(now)
+        val sdrResults = reportSdr()
         val devices = source?.devices ?: app.devices.devices.value
         val path = source?.operatorPath ?: app.operatorPathCopy()
         val window = source?.let { DebriefWindow(it.startAt, it.endAt, it.name) }
@@ -4882,7 +4889,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         publishExport(roof, building)
-        val withRf = withSdrSection(doc)
+        val withRf = withSdrSection(doc, sdrResults)
         val from = window?.startAt ?: Long.MIN_VALUE
         val to = window?.endAt ?: Long.MAX_VALUE
         val summary = operatorSummary(
@@ -4893,6 +4900,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             cellKinds = (source?.cells ?: app.cells.marks()).filter { it.at in from..to }.map { it.kind },
             gnssKinds = (source?.gnss ?: app.gnss.marks()).filter { it.at in from..to }.map { it.kind },
             gpsUsed = path.isNotEmpty(),
+            sdrResults = sdrResults,
         )
         _operator.value = summary
         return withRf.copy(operator = summary)
@@ -4911,9 +4919,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         cellKinds: List<String>,
         gnssKinds: List<String>,
         gpsUsed: Boolean,
+        sdrResults: SdrResults,
     ): OperatorSummary.Result {
         val netInput = net.operatorInput()
-        val notUsed = sdr.unusedLabels() + (if (netInput == null) listOf("Network Check (devices on joined Wi-Fi)") else emptyList())
+        val notUsed = sdrResults.unusedLabels() + (if (netInput == null) listOf("Network Check (devices on joined Wi-Fi)") else emptyList())
         return OperatorSummary.compute(
             OperatorSummary.Inputs(
                 phoneRadiosHeard = phoneRadiosHeard,
@@ -4923,7 +4932,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 cellKinds = cellKinds,
                 gnssKinds = gnssKinds,
                 gpsUsed = gpsUsed,
-                sdr = sdr.operatorInputs(),
+                sdr = sdrResults.operatorInputs(),
                 net = netInput,
                 notUsed = notUsed,
             ),
@@ -4939,9 +4948,14 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** The external SDR results saved with the sweep this report covers. */
+    private suspend fun reportSdr(): SdrResults = withContext(Dispatchers.IO) {
+        app.sdrResults.forSit(app.sits.reportSitId())
+    }
+
     /** Adds the external SDR summaries and the Network Check as the report's last sections. */
-    private fun withSdrSection(doc: DebriefDoc): DebriefDoc {
-        val parts = sdr.reportSections()
+    private fun withSdrSection(doc: DebriefDoc, sdrResults: SdrResults): DebriefDoc {
+        val parts = sdrResults.reportSections()
         val netParts = net.reportSections()
         if (parts.isEmpty() && netParts.isEmpty()) return doc
         var next = (doc.sections.mapNotNull { it.number.trim().trimEnd('.').toIntOrNull() }.maxOrNull() ?: doc.sections.size) + 1
