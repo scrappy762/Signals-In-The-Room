@@ -79,6 +79,7 @@ import com.redonecollective.sitr.domain.GpsSample
 import com.redonecollective.sitr.domain.livePathOnScreen
 import com.redonecollective.sitr.domain.LogExportKind
 import com.redonecollective.sitr.domain.LogExportRadios
+import com.redonecollective.sitr.domain.ScanHold
 import com.redonecollective.sitr.domain.ScanRadioFacts
 import com.redonecollective.sitr.domain.ScanStatus
 import com.redonecollective.sitr.domain.GnssMark
@@ -149,12 +150,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
@@ -173,6 +176,14 @@ data class CandidatesUi(
     val message: String = "",
     val report: CandidateReport? = null,
     val error: String? = null,
+)
+
+/** The session-only things that narrow Live. */
+private data class LiveNarrow(
+    val flood: PairingFlood.FloodHide,
+    val find: LiveFind,
+    val held: ScanHold?,
+    val friendly: Set<String>,
 )
 
 private data class FamilyLogSnap(
@@ -264,6 +275,12 @@ data class SitrUi(
     val hiddenKnown: Int = 0,
     val arrivalsLearning: Boolean = false,
     val displayPaused: Boolean = false,
+    /** The operator stopped the scan. [devices] is what it had found. */
+    val scanHeld: Boolean = false,
+    /** Radios marked friendly: saved marks and this session's. */
+    val friendlyKeys: Set<String> = emptySet(),
+    /** Friendly radios on the air, or in the stopped scan. */
+    val friendlyNow: Int = 0,
     val operatorSpanM: Double = 0.0,
     val takStatus: TakFeedStatus = TakFeedStatus(),
     /** This install's TAK tag. Not part of the settings pack. */
@@ -376,6 +393,12 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     private val lastAlertAt = MutableStateFlow<Map<String, Long>>(emptyMap())
     /** Live find bar: MAC / text search and the called-out device filter. Session only. */
     private val _liveFind = MutableStateFlow(LiveFind())
+    /** Set while the scan is stopped by hand. Resuming the app leaves it stopped. */
+    private val scanHold = MutableStateFlow<ScanHold?>(null)
+    @Volatile private var scanStartedAt = 0L
+    /** Hunt is running the radios to locate a device from a stopped scan. */
+    private var huntResumedScan = false
+    private var scanStopJob: Job? = null
     private val _alertedKeys = MutableStateFlow<Set<String>>(emptySet())
     val alertedKeys: StateFlow<Set<String>> = _alertedKeys
     private val clock = MutableStateFlow(System.currentTimeMillis())
@@ -716,15 +739,18 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         },
         lastAlertAt,
         app.tak.status,
-        combine(floodHide, _liveFind) { h, f -> h to f },
-    ) { tripleA, quad, alerts, takStatus, hideFind ->
-        val (hide, find) = hideFind
+        combine(floodHide, _liveFind, scanHold, app.sessionFriendly) { h, f, held, friendly ->
+            LiveNarrow(h, f, held, friendly)
+        },
+    ) { tripleA, quad, alerts, takStatus, narrow ->
+        val (hide, find, held, sessionFriendly) = narrow
         val (devices, stats, config) = tripleA
         val sel = quad[0] as String?
         val fleetDraft = quad[1] as Fleet?
         val arr = quad[2] as com.redonecollective.sitr.ArrivalsState
         val now = quad[3] as Long
-        val labeled = devices
+        val labeled = held?.shown(devices) ?: devices
+        val sortNow = held?.stoppedAt ?: now
         val fleetNames = config.fleets.associate { it.id to it.name }
         val watchNames = config.watchlist.mapNotNull { row ->
             val key = row.deviceKey ?: return@mapNotNull null
@@ -747,6 +773,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val classById = config.fleets.associate { it.id to it.kind }
         val hiddenFlood = hide.keys
         val mineKeys = RadioBookmarks.mineKeys(config.watchlist)
+        val friendlyKeys = mineKeys + sessionFriendly
         val placeKeys = if (config.filter.seenAtPlaces && config.settings.placeWatch) {
             app.places.multiPlaceKeys(now, mineKeys)
         } else {
@@ -782,7 +809,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     watchNames.keys,
                     RadioBookmarks.watchedFleetIds(config.watchlist),
                     RadioBookmarks.alertDeviceKeys(config.watchlist),
-                    mineKeys,
+                    friendlyKeys,
                     placeKeys,
                 )
             ) {
@@ -793,7 +820,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 ViewMode.TIMELINE -> heardAgo <= 15 * 60_000L
                 else -> heardAgo <= persistMs || !device.gone
             }
-            if (!inWindow) return@filter false
+            if (held == null && !inWindow) return@filter false
             if (!arrivalsOn) return@filter true
             val absorbed = device.key in arr.knownKeys ||
                 (learning && device.kind == RadioKind.WIFI)
@@ -801,14 +828,14 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 hiddenKnown++
                 return@filter false
             }
-            heardAgo <= persistMs || !device.gone
+            held != null || heardAgo <= persistMs || !device.gone
         }.sortedWith(
             when (config.settings.listSort) {
                 ListSort.STRENGTH ->
-                    compareByDescending { it.sortRssi(config.settings.strengthSort, windowMs, now) }
+                    compareByDescending { it.sortRssi(config.settings.strengthSort, windowMs, sortNow) }
                 ListSort.NEWEST ->
                     compareByDescending<Sighting> { it.lastSeen }
-                        .thenByDescending { it.sortRssi(config.settings.strengthSort, windowMs, now) }
+                        .thenByDescending { it.sortRssi(config.settings.strengthSort, windowMs, sortNow) }
                 ListSort.NEWEST_ALERT ->
                     compareByDescending<Sighting> { alerts[it.key] ?: 0L }
                         .thenByDescending { it.lastSeen }
@@ -824,7 +851,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                     }.thenBy { it.mac }
                 ListSort.SIGNATURES ->
                     compareByDescending<Sighting> { it.fleetIds.isNotEmpty() }
-                        .thenByDescending { it.sortRssi(config.settings.strengthSort, windowMs, now) }
+                        .thenByDescending { it.sortRssi(config.settings.strengthSort, windowMs, sortNow) }
             },
         )
         val scanRadio = ScanRadioFacts(
@@ -884,6 +911,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             scanBlocked = ScanStatus.isBlocked(scanRadio, app.systemLocationOn(), app.hasFineLocation()),
             locationOn = app.systemLocationOn(),
             hiddenKnown = hiddenKnown,
+            scanHeld = held != null,
+            friendlyKeys = friendlyKeys,
+            friendlyNow = labeled.count { it.key in friendlyKeys && (held != null || !it.gone) },
             arrivalsLearning = learning,
             operatorSpanM = if (moveCtx.ready || config.filter.movingWithYou) {
                 moveCtx.pathLengthM
@@ -931,7 +961,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             live.copy(
                 displayPaused = true,
                 devices = hold.devices,
-                filtered = hold.filtered,
+                filtered = if (live.filter.hideMine) {
+                    hold.filtered.filterNot { it.key in live.friendlyKeys }
+                } else {
+                    hold.filtered
+                },
                 selected = selected,
                 sit = sit,
             )
@@ -950,6 +984,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         clock,
         app.huntPose,
     ) { bits, devices, now, pose ->
+        val held = scanHold.value
         val key = bits[0] as String?
         val started = bits[1] as Long
         val peak = bits[2] as Int
@@ -959,12 +994,14 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val cloud = bits[4] as List<GpsSample>
         if (key == null) return@combine HuntUi()
         val device = devices.firstOrNull { it.key == key }
+        // A device from a stopped scan may not have been heard again yet. Keep its name and Ring button.
+        val shownDevice = device ?: held?.devices?.firstOrNull { it.key == key }
         val fix = pose?.let { it.lat to it.lon } ?: app.huntFix(now)
         val shown = HuntHeat.shown(huntBase, cloud)
         HuntUi(
             active = true,
-            device = device,
-            title = device?.listTitle() ?: "Hunt",
+            device = shownDevice,
+            title = shownDevice?.listTitle() ?: "Hunt",
             cue = Hunt.cue(samples, now, device?.lastSeen, device == null && started > 0L),
             peakRssi = peak,
             samples = samples,
@@ -1144,7 +1181,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { app.config.update { it } }
     }
 
+    /** Launch and resume. A scan the operator stopped stays stopped. */
     fun startScan() {
+        if (scanHold.value != null) return
         if (!app.config.settings.disclaimerOk()) return
         if (RadioPermissions.granted(app)) app.startScanning()
     }
@@ -1349,7 +1388,40 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun stopScan() = app.stopScanning()
+    /** A new scan. The list starts over from what is heard now. */
+    fun startLiveScan() {
+        scanStopJob?.cancel()
+        huntResumedScan = false
+        displayPaused.value = false
+        scanHold.value = null
+        scanStartedAt = System.currentTimeMillis()
+        startScan()
+    }
+
+    /** Stops Wi-Fi and Bluetooth and keeps every device this scan found on the list. */
+    fun stopLiveScan() {
+        displayPaused.value = false
+        scanHold.value = ScanHold.of(app.devices.devices.value, scanStartedAt, System.currentTimeMillis())
+        stopHeldScan()
+    }
+
+    /**
+     * Android kills an app that stops a foreground service before it has come up,
+     * so a quick Start then Stop waits for the scan to report in.
+     */
+    private fun stopHeldScan() {
+        scanStopJob?.cancel()
+        scanStopJob = viewModelScope.launch {
+            withTimeoutOrNull(5_000) { app.devices.stats.first { it.scanning } }
+            if (scanHold.value != null && !huntResumedScan) app.stopScanning()
+        }
+    }
+
+    /** Hunt with the beep on. Works on a live row or one from a stopped scan. */
+    fun findBySound(device: Sighting) {
+        if (!app.config.settings.huntBeep) updateSettings { it.copy(huntBeep = true) }
+        startHunt(device, fresh = true)
+    }
 
     fun select(key: String?) {
         selectedKey.value = key
@@ -1362,6 +1434,11 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startHunt(device: Sighting, fresh: Boolean = false) {
+        if (scanHold.value != null && !huntResumedScan) {
+            huntResumedScan = true
+            scanStopJob?.cancel()
+            if (RadioPermissions.granted(app)) app.startScanning()
+        }
         val now = System.currentTimeMillis()
         val resume = HuntHeat.resumes(carriedHuntKey, device.key, fresh)
         val plain = if (resume) huntPlain else null
@@ -1418,6 +1495,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Sensors stop. The next Hunt on a radio detail starts a new walk. */
     fun stopHunt() {
+        if (huntResumedScan) {
+            huntResumedScan = false
+            stopHeldScan()
+        }
         app.endHuntMotion()
         huntKey.value = null
         carriedHuntKey = null
@@ -2340,10 +2421,15 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startSit(name: String) {
+        // A sweep with the radios off would record nothing. Start them, and leave out what the
+        // stopped scan heard: it may be from another room.
+        val restarted = scanHold.value != null
+        if (restarted) startLiveScan()
+        val heardSince = if (restarted) scanStartedAt else 0L
         sdr.newSession()
         net.newSession()
         viewModelScope.launch {
-            app.startNamedSit(name)
+            app.startNamedSit(name, heardSince)
             publishSitNotice()
         }
     }
@@ -2659,7 +2745,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun applyPreset(preset: FilterPreset) {
         viewModelScope.launch {
-            app.config.update { it.copy(filter = preset.filter) }
+            app.config.update {
+                // A preset picked mid-sweep must not bring the friendly devices back.
+                it.copy(filter = preset.filter.copy(hideMine = preset.filter.hideMine || it.filter.hideMine))
+            }
             app.syncArrivals(preset.filter.arrivalsOnly)
         }
     }
@@ -3104,6 +3193,27 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun isMine(deviceKey: String): Boolean =
         app.config.watchlist.any { it.deviceKey == deviceKey && it.mine }
 
+    /** Marked friendly, saved or for this session. */
+    fun isFriendly(deviceKey: String): Boolean =
+        deviceKey in app.sessionFriendly.value || isMine(deviceKey)
+
+    /**
+     * Friendly devices leave Live and stop alerting. The sweep and its reports keep them.
+     * A changing Bluetooth address gets a mark for this session only.
+     */
+    fun setFriendly(device: Sighting, on: Boolean) {
+        if (!on) app.sessionFriendly.update { it - device.key }
+        if (RadioBookmarks.canSetCustomName(device) || (!on && isMine(device.key))) {
+            setRadioMine(device, on)
+            return
+        }
+        if (!on) return
+        app.sessionFriendly.update { it + device.key }
+        setFriendlyHidden(true)
+    }
+
+    fun setFriendlyHidden(hidden: Boolean) = updateFilter { it.copy(hideMine = hidden) }
+
     fun isMute(deviceKey: String): Boolean =
         app.config.watchlist.any { it.deviceKey == deviceKey && it.mute }
 
@@ -3249,7 +3359,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val suggest = RadioBookmarks.suggestLabel(device, device.fleetIds.map { fleetName(it) })
             app.config.update { cfg ->
-                cfg.copy(watchlist = RadioBookmarks.setMine(cfg.watchlist, device.key, on, suggest))
+                cfg.copy(
+                    watchlist = RadioBookmarks.setMine(cfg.watchlist, device.key, on, suggest),
+                    filter = if (on) cfg.filter.copy(hideMine = true) else cfg.filter,
+                )
             }
         }
     }
@@ -3257,7 +3370,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun setNamedRadioMine(id: String, on: Boolean) {
         viewModelScope.launch {
             app.config.update { cfg ->
-                cfg.copy(watchlist = RadioBookmarks.setMineOnRow(cfg.watchlist, id, on))
+                cfg.copy(
+                    watchlist = RadioBookmarks.setMineOnRow(cfg.watchlist, id, on),
+                    filter = if (on) cfg.filter.copy(hideMine = true) else cfg.filter,
+                )
             }
         }
     }
