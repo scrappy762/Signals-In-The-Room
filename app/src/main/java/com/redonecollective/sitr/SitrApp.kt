@@ -2,6 +2,7 @@ package com.redonecollective.sitr
 
 import android.Manifest
 import android.app.Application
+import android.app.job.JobScheduler
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.Sensor
@@ -836,6 +837,8 @@ class SitrApp : Application() {
     private fun startUp() {
         if (started) return
         started = true
+        // The daily subscription check from older versions stays scheduled across an update. Nothing else uses jobs.
+        runCatching { getSystemService(JobScheduler::class.java)?.cancelAll() }
         config = ConfigStore(this)
         RadioDb.init(this)
         devices = DeviceStore()
