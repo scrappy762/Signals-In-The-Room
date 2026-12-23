@@ -31,6 +31,30 @@ class SettingsExchangeTest {
     }
 
     @Test
+    fun settingsSavedWithAnActivationCodeStillOpen() {
+        val encoded = SettingsExchange.encode(
+            SettingsExchange.pack(
+                settings = AppSettings(receiver = ReceiverSource.SDR_1M_6G, nightMode = true),
+                filter = FilterState(),
+                presets = emptyList(),
+                watchlist = emptyList(),
+                hiddenPresetIds = emptySet(),
+                appVersion = "0.1.18",
+                exportedAt = "2026-12-01T00:00:00Z",
+            ),
+        )
+        val old = encoded.replaceFirst(
+            "\"settings\": {",
+            "\"settings\": {\"activationCode\": \"SITR1-ABC\", \"activationSeenDay\": 20000, " +
+                "\"activationAutoCheckIn\": true, \"activationLastCheckMs\": 1, \"activationLastReminder\": \"w7:1\",",
+        )
+        assertTrue(old.contains("SITR1-ABC"))
+        val parsed = SettingsExchange.parse(old)
+        assertEquals(ReceiverSource.SDR_1M_6G, parsed.settings.receiver)
+        assertTrue(parsed.settings.nightMode)
+    }
+
+    @Test
     fun upgradeShowsTheLiveTourOnce() {
         val saved = AppSettings(liveTourDone = true)
         val offered = saved.offerLiveTourOnce()
