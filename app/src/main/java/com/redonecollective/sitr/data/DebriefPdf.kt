@@ -30,6 +30,7 @@ import com.redonecollective.sitr.domain.NetReport
 import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.NetRow
 import com.redonecollective.sitr.domain.ExtraAttentionHit
+import com.redonecollective.sitr.domain.FriendlyCopy
 import com.redonecollective.sitr.domain.FlockApproach
 import com.redonecollective.sitr.domain.FlockCamera
 import com.redonecollective.sitr.domain.FlockCredit
@@ -664,6 +665,12 @@ object DebriefPdf {
             out += textBlock(layout("Nothing that stood out.", CONTENT_W, 9.5f, muted = false))
         } else {
             op.reasons.forEach { out += textBlock(layout("\u2022  ${it.plain}", CONTENT_W, 9.5f, muted = false)) }
+        }
+        if (op.friendly.isNotEmpty()) {
+            out += spacer(4f)
+            out += rfLabelBlock("DEVICES MARKED FRIENDLY")
+            op.friendly.forEach { out += textBlock(layout("\u2022  $it", CONTENT_W, 9.5f, muted = false)) }
+            out += textBlock(layout(FriendlyCopy.CLIENT_NOTE, CONTENT_W, 9f, muted = true))
         }
         out += spacer(4f)
         out += rfLabelBlock("WHAT WE RECOMMEND")

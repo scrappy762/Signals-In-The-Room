@@ -39,6 +39,7 @@ object SitDiff {
         val payloadOpAt: Long? = null,
         val payloadOpPhoneLat: Double? = null,
         val payloadOpPhoneLon: Double? = null,
+        val friendly: Boolean = false,
     )
 
     data class Side(
@@ -80,6 +81,7 @@ object SitDiff {
         observerNotes: Map<String, String> = emptyMap(),
         bookmarkedKeys: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
     ): Radio = Radio(
         key = device.key,
         kind = device.kind,
@@ -117,6 +119,7 @@ object SitDiff {
         payloadOpAt = device.payloadOpAt,
         payloadOpPhoneLat = device.payloadOpPhoneLat,
         payloadOpPhoneLon = device.payloadOpPhoneLon,
+        friendly = device.key in friendlyKeys,
     )
 
     fun fromSitRadio(
@@ -126,6 +129,7 @@ object SitDiff {
         observerNotes: Map<String, String> = emptyMap(),
         bookmarkedKeys: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
     ): Radio = Radio(
         key = row.key,
         kind = row.kind,
@@ -163,6 +167,7 @@ object SitDiff {
         payloadOpAt = row.payloadOpAt,
         payloadOpPhoneLat = row.payloadOpPhoneLat,
         payloadOpPhoneLon = row.payloadOpPhoneLon,
+        friendly = row.key in friendlyKeys,
     )
 
     fun report(
@@ -229,6 +234,9 @@ object SitDiff {
         markedMineSection(thisSit, second)?.let { body ->
             sections += DebriefSection(next(), "Marked mine", body)
         }
+        friendlySection(thisSit, second)?.let { body ->
+            sections += DebriefSection(next(), FriendlyCopy.LABEL, body)
+        }
         if (extraHits.isNotEmpty()) {
             sections += DebriefSection(
                 next(),
@@ -282,7 +290,9 @@ object SitDiff {
             meta = meta,
             disclaimer = SitrDisclaimer.compare(),
             trackingAlert = extraHits.isNotEmpty(),
-            takeaway = compareTakeaway(onlyThis.size, onlySecond.size, both.size, mineCount(thisSit, second)),
+            takeaway = compareTakeaway(
+                onlyThis.size, onlySecond.size, both.size, mineCount(thisSit, second), friendlyCount(thisSit, second),
+            ),
             sections = sections,
             extraAttention = extraHits,
             heading = "TSCM SWEEP COMPARE",
@@ -332,7 +342,7 @@ object SitDiff {
             .mapNotNull { r ->
                 val advertised = r.advertisedCoord()
                 val pin = advertised ?: r.hearCoord() ?: return@mapNotNull null
-                val notes = RadioBookmarks.pathNote(r.bookmarked, r.observerNotes, r.mine)
+                val notes = RadioBookmarks.pathNote(r.bookmarked, r.observerNotes, r.mine, r.friendly)
                 val label = r.name.ifBlank { r.mac }
                 val kept = r.payloadTrail.lastOrNull { PayloadLocation.validCoord(it.lat, it.lon) }
                 val motion = if (advertised != null) {
@@ -586,7 +596,7 @@ object SitDiff {
     }
 
     private fun Radio.keepShort(): Boolean =
-        extraAttention || named || mine || bookmarked
+        extraAttention || named || mine || friendly || bookmarked
 
     private fun decodeChanged(earlier: Radio, later: Radio): Boolean {
         val left = earlier.liveDecode.reportLabels()
@@ -689,6 +699,7 @@ object SitDiff {
             append(label)
         }
         if (row.mine) append("  Marked mine")
+        if (row.friendly) append("  ${FriendlyCopy.LABEL}")
         row.fleetNames.filter { it.isNotBlank() }.forEach { name ->
             append("  ")
             append(name)
@@ -716,9 +727,16 @@ object SitDiff {
     private fun mineCount(thisSit: Side, second: Side): Int =
         (thisSit.radios + second.radios).distinctBy { it.key }.count { it.mine }
 
-    private fun compareTakeaway(onlyThis: Int, onlySecond: Int, both: Int, mine: Int): String {
+    private fun friendlyCount(thisSit: Side, second: Side): Int =
+        (thisSit.radios + second.radios).filter { it.friendly }.distinctBy { it.key }.size
+
+    private fun compareTakeaway(onlyThis: Int, onlySecond: Int, both: Int, mine: Int, friendly: Int): String {
         val counts = "$onlyThis only in this sweep · $onlySecond only in the second · $both in both."
-        return if (mine > 0) "$counts · $mine marked mine." else counts
+        val marks = listOfNotNull(
+            "$mine marked mine".takeIf { mine > 0 },
+            "$friendly marked friendly".takeIf { friendly > 0 },
+        )
+        return if (marks.isEmpty()) counts else "$counts · ${marks.joinToString(" · ")}."
     }
 
     private fun gnssSection(thisSit: Side, second: Side): String? {
@@ -778,16 +796,31 @@ object SitDiff {
         }.trimEnd()
     }
 
-    private fun markedMineSection(thisSit: Side, second: Side): String? {
+    private fun markedMineSection(thisSit: Side, second: Side): String? =
+        markedSection(thisSit, second, "Radios you marked mine. Heard in either window. Still listed.") { it.mine }
+
+    private fun friendlySection(thisSit: Side, second: Side): String? =
+        markedSection(
+            // A changing address can be marked in one sweep only. That mark counts for both.
+            thisSit, second, FriendlyCopy.SECTION_INTRO, FriendlyCopy.LINE,
+        ) { it.friendly }
+
+    private fun markedSection(
+        thisSit: Side,
+        second: Side,
+        intro: String,
+        line: String? = null,
+        marked: (Radio) -> Boolean,
+    ): String? {
         fun where(key: String): String = when {
             key in thisSit.keys && key in second.keys -> "both"
             key in thisSit.keys -> "this sweep"
             else -> "second sweep"
         }
-        val rows = (thisSit.radios + second.radios).distinctBy { it.key }.filter { it.mine }
+        val rows = (thisSit.radios + second.radios).filter(marked).distinctBy { it.key }
         if (rows.isEmpty()) return null
         return buildString {
-            appendLine("Radios you marked mine. Heard in either window. Still listed.")
+            appendLine(intro)
             rows.sortedWith(
                 compareBy<Radio> { where(it.key) }.thenBy { it.mac },
             ).forEach { r ->
@@ -797,6 +830,7 @@ object SitDiff {
                 if (label != null) append("  ").append(label)
                 append("  ").append(where(r.key))
                 appendLine()
+                if (line != null) appendLine("    $line")
             }
         }.trimEnd()
     }

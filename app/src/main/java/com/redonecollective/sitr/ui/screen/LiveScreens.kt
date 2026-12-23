@@ -1720,9 +1720,9 @@ fun DeviceRow(
                     )
                     val attention = vm.hasAttention(device)
                     val observed = vm.hasObserverNote(device)
-                    val mine = vm.isFriendly(device.key)
+                    val mark = markLabel(device, vm)
                     val rotated = rotationChipText(device, vm)
-                    if (attention || observed || named || alerted || mine || rotated != null || device.liveDecode.isNotEmpty() ||
+                    if (attention || observed || named || alerted || mark != null || rotated != null || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         FleetNameChips(
@@ -1730,7 +1730,7 @@ fun DeviceRow(
                             showNames = named,
                             alerted = alerted,
                             observed = observed,
-                            mine = mine,
+                            mark = mark,
                             rotated = rotated,
                         )
                     }
@@ -1826,6 +1826,13 @@ private fun RotationChip(text: String) {
     }
 }
 
+/** Mine is the operator's own device. Friendly is another device they cleared. */
+private fun markLabel(device: Sighting, vm: SitrViewModel): String? = when {
+    vm.isMine(device.key) -> LanguageText.text("ui.mine.label")
+    vm.isFriendly(device.key) -> "Friendly"
+    else -> null
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FleetNameChips(
@@ -1835,12 +1842,12 @@ private fun FleetNameChips(
     showNames: Boolean = true,
     alerted: Boolean = false,
     observed: Boolean = false,
-    mine: Boolean = false,
+    mark: String? = null,
     rotated: String? = null,
 ) {
     val nearChips by vm.droneNearChips.collectAsStateWithLifecycle()
     val near = device.payloadUasId?.trim()?.takeIf { it.isNotEmpty() }?.let { nearChips[it] }
-    if (near == null && !attention && !observed && !alerted && !mine && rotated == null &&
+    if (near == null && !attention && !observed && !alerted && mark == null && rotated == null &&
         !(showNames && device.fleetIds.isNotEmpty()) &&
         device.liveDecode.isEmpty() && device.payloadAircraft.isNullOrBlank()
     ) {
@@ -1875,14 +1882,14 @@ private fun FleetNameChips(
             }
         }
         if (rotated != null) RotationChip(rotated)
-        if (mine) {
+        if (mark != null) {
             val ink = MaterialTheme.colorScheme.onSurface
             Surface(
                 shape = RoundedCornerShape(99.dp),
                 color = ink.copy(alpha = 0.12f),
             ) {
                 Text(
-                    LanguageText.text("ui.mine.label"),
+                    mark,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 0.dp),
                     maxLines = 1,
                     style = TextStyle(
@@ -2173,9 +2180,9 @@ private fun TimelineView(
                     val observed = vm.hasObserverNote(device)
                     val showNames = showFleet && device.fleetIds.isNotEmpty()
                     val alerted = device.key in alertedKeys
-                    val mine = vm.isFriendly(device.key)
+                    val mark = markLabel(device, vm)
                     val rotated = rotationChipText(device, vm)
-                    if (attention || observed || showNames || alerted || mine || rotated != null || device.liveDecode.isNotEmpty() ||
+                    if (attention || observed || showNames || alerted || mark != null || rotated != null || device.liveDecode.isNotEmpty() ||
                         !device.payloadAircraft.isNullOrBlank()
                     ) {
                         Spacer(Modifier.height(3.dp))
@@ -2184,7 +2191,7 @@ private fun TimelineView(
                             showNames = showNames,
                             alerted = alerted,
                             observed = observed,
-                            mine = mine,
+                            mark = mark,
                             rotated = rotated,
                         )
                     }

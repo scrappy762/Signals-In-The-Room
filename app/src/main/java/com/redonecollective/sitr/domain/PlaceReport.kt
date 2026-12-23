@@ -73,7 +73,7 @@ object PlaceReport {
         streets: Map<String, String>,
     ): List<Row> {
         if (records.isEmpty()) return emptyList()
-        val mine = RadioBookmarks.mineKeys(watchlist)
+        val mine = RadioBookmarks.knownKeys(watchlist)
         val custom = RadioBookmarks.labels(watchlist)
         val fleetNames = HashMap<String, String>(fleets.size)
         for (fleet in fleets) fleetNames[fleet.id] = fleet.name

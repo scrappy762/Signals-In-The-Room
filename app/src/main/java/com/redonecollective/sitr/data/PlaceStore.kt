@@ -83,7 +83,7 @@ class PlaceStore(private val file: File) {
         val names = HashMap<String, String>(fleets.size)
         for (fleet in fleets) names[fleet.id] = fleet.name
         val custom = RadioBookmarks.labels(watchlist)
-        val mine = RadioBookmarks.mineKeys(watchlist)
+        val mine = RadioBookmarks.knownKeys(watchlist)
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
         synchronized(lock) {

@@ -22,6 +22,7 @@ import com.redonecollective.sitr.domain.TrackerRing
 import com.redonecollective.sitr.radio.TrackerRinger
 import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.ExtraAttentionHit
+import com.redonecollective.sitr.domain.FriendlyDevice
 import com.redonecollective.sitr.data.ActivationWorker
 import com.redonecollective.sitr.SitrApp
 import com.redonecollective.sitr.domain.AppUpdate
@@ -775,10 +776,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         }
         val classById = config.fleets.associate { it.id to it.kind }
         val hiddenFlood = hide.keys
-        val mineKeys = RadioBookmarks.mineKeys(config.watchlist)
-        val friendlyKeys = mineKeys + sessionFriendly
+        val savedKnown = RadioBookmarks.knownKeys(config.watchlist)
+        val friendlyKeys = savedKnown + sessionFriendly
         val placeKeys = if (config.filter.seenAtPlaces && config.settings.placeWatch) {
-            app.places.multiPlaceKeys(now, mineKeys)
+            app.places.multiPlaceKeys(now, savedKnown)
         } else {
             emptySet()
         }
@@ -2626,10 +2627,13 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val observerNotes = RadioBookmarks.notes(app.config.watchlist)
         val bookmarkedKeys = RadioBookmarks.alertDeviceKeys(app.config.watchlist)
         val mineKeys = RadioBookmarks.mineKeys(app.config.watchlist)
+        val friendlyKeys = RadioBookmarks.friendlyKeys(app.config.watchlist)
         val start = 0.06f.coerceAtMost(roof)
         val mid = start + (roof - start) * 0.5f
         val secondRadios = mapRadios(otherFile.radios, start, mid, work) {
-            SitDiff.fromSitRadio(it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys)
+            SitDiff.fromSitRadio(
+                it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys, friendlyKeys + otherFile.friendly,
+            )
         }
         val second = SitDiff.Side(
             name = otherFile.summary.name,
@@ -2641,7 +2645,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             swarms = otherFile.swarms,
         )
         val thisSide = compareThisSide(
-            sit, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys,
+            sit, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys, friendlyKeys,
             from = mid, to = roof, work = work,
         )
         return thisSide to second
@@ -2654,6 +2658,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         observerNotes: Map<String, String>,
         bookmarkedKeys: Set<String>,
         mineKeys: Set<String>,
+        friendlyKeys: Set<String>,
         from: Float,
         to: Float,
         work: String,
@@ -2662,7 +2667,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         if (open != null) {
             val source = app.sits.debriefSource()
             val radios = mapRadios(source?.devices.orEmpty(), from, to, work) {
-                SitDiff.fromSighting(it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys)
+                SitDiff.fromSighting(
+                    it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys,
+                    friendlyKeys + source?.friendly.orEmpty(),
+                )
             }
             return SitDiff.Side(
                 name = open.name,
@@ -2680,7 +2688,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             val file = withContext(Dispatchers.IO) { app.sits.sitFile(selected.id) }
                 ?: error(LanguageText.text("ui.could.not.read.this.sit"))
             val radios = mapRadios(file.radios, from, to, work) {
-                SitDiff.fromSitRadio(it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys)
+                SitDiff.fromSitRadio(
+                    it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys, friendlyKeys + file.friendly,
+                )
             }
             return SitDiff.Side(
                 name = selected.name,
@@ -2695,7 +2705,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val now = System.currentTimeMillis()
         val since = now - DebriefPrompt.WINDOW_MS
         val radios = mapRadios(app.devices.devices.value, from, to, work) {
-            SitDiff.fromSighting(it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys)
+            SitDiff.fromSighting(
+                it, fleets, customNames, observerNotes, bookmarkedKeys, mineKeys,
+                friendlyKeys + app.sessionFriendly.value,
+            )
         }
         return SitDiff.Side(
             name = LanguageText.text("ui.last.15.minutes"),
@@ -3197,9 +3210,10 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun isMine(deviceKey: String): Boolean =
         app.config.watchlist.any { it.deviceKey == deviceKey && it.mine }
 
-    /** Marked friendly, saved or for this session. */
+    /** Marked friendly, saved or for this session. The operator's own devices are [isMine]. */
     fun isFriendly(deviceKey: String): Boolean =
-        deviceKey in app.sessionFriendly.value || isMine(deviceKey)
+        deviceKey in app.sessionFriendly.value ||
+            app.config.watchlist.any { it.deviceKey == deviceKey && it.friendly }
 
     /**
      * Friendly devices leave Live and stop alerting. The sweep and its reports keep them.
@@ -3210,8 +3224,16 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             app.sessionFriendly.update { it - device.key }
             app.sits.setFriendly(device.key, false)
         }
-        if (RadioBookmarks.canSetCustomName(device) || (!on && isMine(device.key))) {
-            setRadioMine(device, on)
+        if (RadioBookmarks.canSetCustomName(device) || (!on && isFriendly(device.key))) {
+            viewModelScope.launch {
+                val suggest = RadioBookmarks.suggestLabel(device, device.fleetIds.map { fleetName(it) })
+                app.config.update { cfg ->
+                    cfg.copy(
+                        watchlist = RadioBookmarks.setFriendly(cfg.watchlist, device.key, on, suggest),
+                        filter = if (on) cfg.filter.copy(hideMine = true) else cfg.filter,
+                    )
+                }
+            }
             return
         }
         if (!on) return
@@ -3236,9 +3258,12 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     fun earlierNote(deviceKey: String): Pair<String, String>? =
         Rotations.noteFrom(app.sits.ui.value.rotations, deviceKey, ::watchObserverNoteFor)
 
-    /** Saved marks plus the ones kept with a sweep, for its reports and exports. */
-    private fun sweepMineKeys(source: SitDebrief?): Set<String> =
-        RadioBookmarks.mineKeys(app.config.watchlist) + (source?.friendly ?: app.sessionFriendly.value)
+    private fun savedMineKeys(): Set<String> = RadioBookmarks.mineKeys(app.config.watchlist)
+
+    /** Saved friendly marks plus the ones kept with a sweep, for its reports and exports. */
+    private fun sweepFriendlyKeys(source: SitDebrief?): Set<String> =
+        RadioBookmarks.friendlyKeys(app.config.watchlist) +
+            (source?.friendly ?: app.sessionFriendly.value) - savedMineKeys()
 
     private fun sweepNotes(source: SitDebrief?): Map<String, String> =
         (source?.notes ?: app.sessionNotes.value) + RadioBookmarks.notes(app.config.watchlist)
@@ -3259,7 +3284,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         return app.places.linesFor(
             device,
             app.config.fleets,
-            RadioBookmarks.mineKeys(app.config.watchlist),
+            RadioBookmarks.knownKeys(app.config.watchlist),
             System.currentTimeMillis(),
             demo = settings.demoMode,
             streets = named,
@@ -3362,7 +3387,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val points = app.places.placePoints(
             device,
             app.config.fleets,
-            RadioBookmarks.mineKeys(app.config.watchlist),
+            RadioBookmarks.knownKeys(app.config.watchlist),
             System.currentTimeMillis(),
         )
         if (points.isEmpty()) return _placeStreets.value
@@ -3403,6 +3428,17 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             app.config.update { cfg ->
                 cfg.copy(
                     watchlist = RadioBookmarks.setMineOnRow(cfg.watchlist, id, on),
+                    filter = if (on) cfg.filter.copy(hideMine = true) else cfg.filter,
+                )
+            }
+        }
+    }
+
+    fun setNamedRadioFriendly(id: String, on: Boolean) {
+        viewModelScope.launch {
+            app.config.update { cfg ->
+                cfg.copy(
+                    watchlist = RadioBookmarks.setFriendlyOnRow(cfg.watchlist, id, on),
                     filter = if (on) cfg.filter.copy(hideMine = true) else cfg.filter,
                 )
             }
@@ -4447,7 +4483,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 bookmarkedKeys = bookmarkedKeys,
                 watchedFleetIds = watchedFleets,
                 alertsOnly = true,
-                mineKeys = RadioBookmarks.mineKeys(app.config.watchlist),
+                mineKeys = savedMineKeys(),
+                friendlyKeys = sweepFriendlyKeys(source),
             )
             val empty = when {
                 !tagging -> LanguageText.text("ui.turn.tag.detections.gps.2")
@@ -4497,7 +4534,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 bookmarkedKeys = bookmarkedKeys,
                 watchedFleetIds = watchedFleets,
                 alertsOnly = true,
-                mineKeys = RadioBookmarks.mineKeys(app.config.watchlist),
+                mineKeys = savedMineKeys(),
+                friendlyKeys = sweepFriendlyKeys(source),
             )
         } else {
             SitPathPlot.PlotRadios(emptyList())
@@ -4823,7 +4861,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                 observerNotes = sweepNotes(source),
                 bookmarkedKeys = RadioBookmarks.alertDeviceKeys(app.config.watchlist),
                 watchedFleetIds = RadioBookmarks.watchedFleetIds(app.config.watchlist),
-                mineKeys = sweepMineKeys(source),
+                mineKeys = savedMineKeys(),
+                friendlyKeys = sweepFriendlyKeys(source),
                 floods = source?.floods ?: app.floodBursts(),
                 gnss = source?.gnss ?: app.gnss.marks(),
                 placeRecords = if (settings.placeWatch) app.places.snapshot() else emptyList(),
@@ -4849,6 +4888,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val summary = operatorSummary(
             phoneRadiosHeard = devices.size,
             attention = withRf.extraAttention,
+            friendly = withRf.friendly,
             followerAlert = withRf.trackingAlert,
             cellKinds = (source?.cells ?: app.cells.marks()).filter { it.at in from..to }.map { it.kind },
             gnssKinds = (source?.gnss ?: app.gnss.marks()).filter { it.at in from..to }.map { it.kind },
@@ -4866,6 +4906,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     private fun operatorSummary(
         phoneRadiosHeard: Int,
         attention: List<ExtraAttentionHit>,
+        friendly: List<FriendlyDevice>,
         followerAlert: Boolean,
         cellKinds: List<String>,
         gnssKinds: List<String>,
@@ -4877,6 +4918,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             OperatorSummary.Inputs(
                 phoneRadiosHeard = phoneRadiosHeard,
                 attention = attention,
+                friendly = friendly,
                 followerAlert = followerAlert,
                 cellKinds = cellKinds,
                 gnssKinds = gnssKinds,
@@ -4960,7 +5002,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                         customNames = RadioBookmarks.labels(app.config.watchlist),
                         observerNotes = sweepNotes(source),
                         bookmarkedKeys = RadioBookmarks.alertDeviceKeys(app.config.watchlist),
-                        mineKeys = sweepMineKeys(source),
+                        mineKeys = savedMineKeys(),
+                        friendlyKeys = sweepFriendlyKeys(source),
                         floods = source?.floods ?: app.floodBursts(),
                         gnss = source?.gnss ?: app.gnss.marks(),
                         placeRecords = if (settings.placeWatch) app.places.snapshot() else emptyList(),
@@ -5047,6 +5090,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                         signatureNotes = notes,
                         fleets = app.config.fleets,
                         mine = isMine(device.key),
+                        friendly = isFriendly(device.key),
                         placeLines = placeLines(device, places.namesByCell),
                         demo = settings.demoMode,
                         phoneLat = phone?.first,
@@ -5115,6 +5159,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
                         device, names, attentionNotes = attention, signatureNotes = notes,
                         fleets = app.config.fleets,
                         mine = isMine(device.key),
+                        friendly = isFriendly(device.key),
                         placeLines = placeLines(device, streets),
                         demo = settings.demoMode,
                         phoneLat = phone?.first,
@@ -5265,7 +5310,8 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val custom = RadioBookmarks.labels(app.config.watchlist)
         val source = app.sits.debriefSource()
         val notes = sweepNotes(source)
-        val mine = sweepMineKeys(source)
+        val mine = savedMineKeys()
+        val friendly = sweepFriendlyKeys(source)
         val fleets = app.config.fleets
         val extra = win.devices.filter { it.attentionNotes(fleets).isNotEmpty() }.map { it.key }.toSet()
         val rows = SitExport.rows(win.devices, radios)
@@ -5280,9 +5326,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
             )
             return withContext(Dispatchers.Default) {
                 if (kind == LogExportKind.LOG_CSV) {
-                    SitExport.csv(win.devices, radios, custom, notes, extra, fleets, mine)
+                    SitExport.csv(win.devices, radios, custom, notes, extra, fleets, mine, friendly)
                 } else {
-                    SitExport.jsonl(win.devices, radios, custom, notes, extra, fleets, mine)
+                    SitExport.jsonl(win.devices, radios, custom, notes, extra, fleets, mine, friendly)
                 }
             }
         }

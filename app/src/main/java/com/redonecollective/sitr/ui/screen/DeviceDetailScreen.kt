@@ -397,8 +397,16 @@ fun DeviceDetailScreen(
                     onRemove = vm::removeSpokenName,
                 )
             }
-            if (!canName) {
-                var friendlyOn by remember(device.key) { mutableStateOf(vm.isFriendly(device.key)) }
+            var friendlyOn by remember(device.key) { mutableStateOf(vm.isFriendly(device.key)) }
+            var mineOn by remember(device.key) { mutableStateOf(vm.isMine(device.key)) }
+            // Marking a device with no name saves the suggested one, so the name field shows it.
+            fun fillName() {
+                if (!canName || lastSaved.isNotBlank()) return
+                val suggest = RadioBookmarks.suggestLabel(device, device.fleetIds.map { vm.fleetName(it) })
+                lastSaved = suggest
+                nameDraft = suggest
+            }
+            run {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -410,10 +418,16 @@ fun DeviceDetailScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text(LanguageText.text("ui.mine.label"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                            Text("Friendly", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                             Text(
-                                "Leaves the live list until the app closes. This device changes its Bluetooth " +
-                                    "address. In a Static Sweep, the new address shows as likely friendly.",
+                                if (canName) {
+                                    "Someone else's device that you checked and expect here. No alert, and it leaves " +
+                                        "the live list. Reports list it with a standard friendly statement."
+                                } else {
+                                    "Someone else's device that you checked and expect here. It leaves the live list " +
+                                        "until the app closes. This device changes its Bluetooth address. In a Static " +
+                                        "Sweep, the new address shows as likely friendly."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -423,13 +437,16 @@ fun DeviceDetailScreen(
                             onCheckedChange = { on ->
                                 vm.setFriendly(device, on)
                                 friendlyOn = on
+                                if (on) {
+                                    mineOn = false
+                                    fillName()
+                                }
                             },
                         )
                     }
                 }
             }
             if (canName) {
-                var mineOn by remember(device.key) { mutableStateOf(vm.isMine(device.key)) }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface,
@@ -453,15 +470,9 @@ fun DeviceDetailScreen(
                             onCheckedChange = { on ->
                                 vm.setRadioMine(device, on)
                                 mineOn = on
-                                if (on && lastSaved.isBlank()) {
-                                    val suggest = RadioBookmarks.suggestLabel(
-                                        device,
-                                        device.fleetIds.map { vm.fleetName(it) },
-                                    )
-                                    lastSaved = suggest
-                                    nameDraft = suggest
-                                }
                                 if (on) {
+                                    friendlyOn = false
+                                    fillName()
                                     scope.launch {
                                         snackbarHostState.showSnackbar(
                                             LanguageText.text("ui.marked.yours.no.beep"),

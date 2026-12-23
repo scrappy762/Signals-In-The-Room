@@ -118,6 +118,8 @@ data class ExtraAttentionHit(
     val signature: String,
     val radioLabel: String,
     val note: String,
+    /** The operator marked this radio friendly. */
+    val friendly: Boolean = false,
 )
 
 private const val PLAIN_CHUNK = 24_000
@@ -138,6 +140,8 @@ data class DebriefDoc(
     val extraFigures: List<SitPathPlot.Figure> = emptyList(),
     /** Low / Guarded / Elevated / High summary shown first in the report. */
     val operator: OperatorSummary.Result? = null,
+    /** Devices marked friendly that were heard in this window. */
+    val friendly: List<FriendlyDevice> = emptyList(),
 ) {
     fun toPlainText(): String = buildString { appendPlainText(this) }
 
@@ -246,6 +250,7 @@ data class DebriefDoc(
             extraAttention = extraAttention.map {
                 it.copy(signature = t(it.signature), radioLabel = t(it.radioLabel), note = t(it.note))
             },
+            friendly = friendly.map { it.copy(name = t(it.name)) },
             pathFigure = pathFigure?.withDemoText(::t),
             extraFigures = extraFigures.map { it.withDemoText(::t) },
         )
@@ -301,6 +306,7 @@ object DebriefReport {
         bookmarkedKeys: Set<String> = emptySet(),
         watchedFleetIds: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
         floods: List<FloodBurst> = emptyList(),
         gnss: List<GnssMark> = emptyList(),
         placeRecords: List<PlaceMemory.Record> = emptyList(),
@@ -315,7 +321,7 @@ object DebriefReport {
         rotations: List<RotationLink> = emptyList(),
     ): String = document(
         devices, fleets, settings, operatorPath, now, places, window,
-        customNames, observerNotes, bookmarkedKeys, watchedFleetIds, mineKeys,
+        customNames, observerNotes, bookmarkedKeys, watchedFleetIds, mineKeys, friendlyKeys,
         floods, gnss, placeRecords, cameras, trusted, cells, savedCameras, swarms, battery,
         droneNear, quiet, rotations,
     ).toPlainText()
@@ -333,6 +339,7 @@ object DebriefReport {
         bookmarkedKeys: Set<String> = emptySet(),
         watchedFleetIds: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
         floods: List<FloodBurst> = emptyList(),
         gnss: List<GnssMark> = emptyList(),
         placeRecords: List<PlaceMemory.Record> = emptyList(),
@@ -390,7 +397,7 @@ object DebriefReport {
             names, path, windowStart, windowEnd, TrackerMatch.Kind.WEARABLE,
         )
         val assessed = follow + beaconFollow + wearableFollow
-        fun List<FollowHit>.open(): List<FollowHit> = filter { it.device.key !in mineKeys }
+        fun List<FollowHit>.open(): List<FollowHit> = filter { it.device.key !in mineKeys && it.device.key !in friendlyKeys }
         val following = follow.filter { it.verdict == Verdict.FOLLOWING }.open()
         val withYou = follow.filter { it.verdict == Verdict.MOVED_WITH_YOU }.open()
         val ownLikely = follow.filter { it.verdict == Verdict.OWN_LIKELY }.open()
@@ -398,11 +405,12 @@ object DebriefReport {
         val beaconsWithYou = stayedWithYou(beaconFollow).open()
         val wearablesWithYou = stayedWithYou(wearableFollow).open()
         val mineHeard = inWin.count { it.key in mineKeys }
+        val friendlyHeard = inWin.filter { it.key in friendlyKeys }
         val placeBody = if (!settings.placeWatch || placeRecords.isEmpty()) {
             null
         } else {
             PlaceMemory.section(
-                inWin, placeRecords, names, customNames, mineKeys, windowEnd,
+                inWin, placeRecords, names, customNames, mineKeys + friendlyKeys, windowEnd,
                 demo = settings.demoMode,
                 streets = places.namesByCell,
             )
@@ -410,7 +418,7 @@ object DebriefReport {
 
         val showAll = settings.debriefShowAllRadios
         fun Sighting.listedWhenShort(): Boolean =
-            key in customNames || key in mineKeys || key in bookmarkedKeys
+            key in customNames || key in mineKeys || key in friendlyKeys || key in bookmarkedKeys
         val byCh = wifi.groupBy { it.channel }.toSortedMap()
         val channelChart = if (byCh.isEmpty()) {
             null
@@ -443,7 +451,7 @@ object DebriefReport {
         val networksAfter = if (!showAll) {
             wifiLines(
                 wifi.filter { it.listedWhenShort() && it.fleetIds.isEmpty() },
-                names, windowStart, now, customNames, fleets, mineKeys,
+                names, windowStart, now, customNames, fleets, mineKeys, friendlyKeys,
             )
         } else {
             buildString {
@@ -451,6 +459,7 @@ object DebriefReport {
                 wifi.take(12).forEach { d ->
                     appendLine("  · ${wifiLine(d, names, windowStart, now, customNames)}")
                     if (d.key in mineKeys) appendLine(("    " + LanguageText.text("ui.marked.mine")))
+                    if (d.key in friendlyKeys) appendLine("    ${FriendlyCopy.LABEL}")
                     d.attentionNotes(fleets).forEach { (sig, note) ->
                         appendLine("    " + LanguageText.text("report.attention", mapOf("name" to sig, "note" to note)))
                     }
@@ -493,6 +502,7 @@ object DebriefReport {
                     val guess = DeviceExplain.guess(d, d.fleetIds.map { names[it] ?: it })
                     appendLine("  · ${bleLine(d, names, windowStart, now, customNames)}  |  ${guess.headline}")
                     if (d.key in mineKeys) appendLine(("    " + LanguageText.text("ui.marked.mine")))
+                    if (d.key in friendlyKeys) appendLine("    ${FriendlyCopy.LABEL}")
                     d.attentionNotes(fleets).forEach { (sig, note) ->
                         appendLine("    " + LanguageText.text("report.attention", mapOf("name" to sig, "note" to note)))
                     }
@@ -514,7 +524,7 @@ object DebriefReport {
         } else if (!showAll) {
             bleLines(
                 ble.filter { it.listedWhenShort() && it.fleetIds.isEmpty() },
-                names, windowStart, now, customNames, mineKeys,
+                names, windowStart, now, customNames, mineKeys, friendlyKeys,
             )
         } else {
             ""
@@ -532,6 +542,7 @@ object DebriefReport {
                         list.sortedByDescending { Rssi.rank(it.rssi) }.take(8).forEach { d ->
                             append("  · ${d.reportName(customNames)}  ${d.mac}  ${d.rssi} dBm")
                             if (d.key in mineKeys) append(("  " + LanguageText.text("ui.marked.mine.2")))
+                            if (d.key in friendlyKeys) append("  ${FriendlyCopy.LABEL}")
                             val labels = d.liveDecode.reportLabels()
                             if (labels.isNotEmpty()) append("  ").append(labels.joinToString(", "))
                             appendLine()
@@ -548,6 +559,7 @@ object DebriefReport {
                 marked.forEach { d ->
                     append("  · ${d.reportName(customNames)}  ${d.mac}  ${d.rssi} dBm")
                     if (d.key in mineKeys) append(("  " + LanguageText.text("ui.marked.mine.2")))
+                    if (d.key in friendlyKeys) append("  ${FriendlyCopy.LABEL}")
                     val labels = d.liveDecode.reportLabels()
                     if (labels.isNotEmpty()) append("  ").append(labels.joinToString(", "))
                     appendLine()
@@ -615,7 +627,7 @@ object DebriefReport {
             add(DebriefSection(
                 next(),
                 LanguageText.text("ui.executive.summary"),
-                execSummary(wifi, ble, named, hidden, randomized, pathSpan, pathLen, following, withYou, ownLikely, beaconsWithYou, wearablesWithYou, settings, places, win, mineHeard) + craftSentence(pictures),
+                execSummary(wifi, ble, named, hidden, randomized, pathSpan, pathLen, following, withYou, ownLikely, beaconsWithYou, wearablesWithYou, settings, places, win, mineHeard, friendlyHeard.size) + craftSentence(pictures),
                 chart = classChart(inWin, fleets),
             ))
             add(DebriefSection(next(), LanguageText.text("ui.where.were"), whereYouWere(settings, path, pathLen, pathSpan, inWin, names, places, windowEnd, customNames, bookmarkedKeys)))
@@ -638,7 +650,10 @@ object DebriefReport {
             markedMineSection(inWin, customNames, mineKeys, assessed)?.let { body ->
                 add(DebriefSection(next(), LanguageText.text("ui.marked.mine.3"), body))
             }
-            Rotations.reportBody(rotations, inWin, customNames, mineKeys, observerNotes)?.let { body ->
+            friendlySection(friendlyHeard, customNames, assessed)?.let { body ->
+                add(DebriefSection(next(), FriendlyCopy.LABEL, body))
+            }
+            Rotations.reportBody(rotations, inWin, customNames, friendlyKeys, observerNotes)?.let { body ->
                 add(DebriefSection(next(), "Bluetooth address changes", body))
             }
             add(
@@ -738,6 +753,7 @@ object DebriefReport {
                             attentionHits.forEach { (d, sig, note) ->
                                 append("  · ${d.reportName(customNames)}  ${d.mac}  ${d.rssi} dBm  [$sig]")
                                 if (d.key in mineKeys) append(("  " + LanguageText.text("ui.marked.mine.2")))
+                                if (d.key in friendlyKeys) append("  ${FriendlyCopy.LABEL}")
                                 appendLine()
                                 appendLine("    $note")
                             }
@@ -832,8 +848,17 @@ object DebriefReport {
                     radioLabel = buildString {
                         append("${d.reportName(customNames)}  ${d.mac}  ${d.rssi} dBm")
                         if (d.key in mineKeys) append(("  " + LanguageText.text("ui.marked.mine.2")))
+                        if (d.key in friendlyKeys) append("  ${FriendlyCopy.LABEL}")
                     },
                     note = note,
+                    friendly = d.key in friendlyKeys,
+                )
+            },
+            friendly = friendlyHeard.map { d ->
+                FriendlyDevice(
+                    name = FriendlyCopy.clientName(d, customNames),
+                    kind = d.kind,
+                    signatures = attentionHits.filter { it.first.key == d.key }.map { it.second }.distinct(),
                 )
             },
             heading = heading,
@@ -846,7 +871,7 @@ object DebriefReport {
             pathFigure = AircraftTrail.applyWalk(
                 pathFigure(
                     win.sitName ?: LanguageText.text("ui.last.15.minutes"), path, inWin, fleets,
-                    customNames, observerNotes, bookmarkedKeys, watchedFleetIds, mineKeys,
+                    customNames, observerNotes, bookmarkedKeys, watchedFleetIds, mineKeys, friendlyKeys,
                     gnssPins, cameraTally?.cameras.orEmpty(),
                 ),
                 pictures,
@@ -866,6 +891,7 @@ object DebriefReport {
         bookmarkedKeys: Set<String> = emptySet(),
         watchedFleetIds: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
         gnss: List<SitPathPlot.GnssPin> = emptyList(),
         pathCameras: List<FlockCamera> = emptyList(),
     ): SitPathPlot.Figure? {
@@ -878,6 +904,7 @@ object DebriefReport {
             watchedFleetIds = watchedFleetIds,
             alertsOnly = true,
             mineKeys = mineKeys,
+            friendlyKeys = friendlyKeys,
         )
         val caption = buildString {
             append(LanguageText.text("report.north", mapOf("path" to path.lengthM()))).append(" ")
@@ -926,6 +953,7 @@ object DebriefReport {
         customNames: Map<String, String> = emptyMap(),
         bookmarkedKeys: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
     ): String = buildString {
         val names = fleets.associate { it.id to it.name }
         val win = window ?: DebriefWindow(now - WINDOW_MS, now)
@@ -976,7 +1004,7 @@ object DebriefReport {
                 (LanguageText.text("ui.tracking.test.retail.beacons") + " ") +
                 LanguageText.text("ui.they.do.not.typically"),
         )
-        fun List<FollowHit>.open(): List<FollowHit> = filter { it.device.key !in mineKeys }
+        fun List<FollowHit>.open(): List<FollowHit> = filter { it.device.key !in mineKeys && it.device.key !in friendlyKeys }
         val followingMd = follow.filter { it.verdict == Verdict.FOLLOWING }.open()
         val wholeSitMd = follow.filter {
             it.verdict == Verdict.OWN_LIKELY || it.verdict == Verdict.MOVED_WITH_YOU
@@ -1234,6 +1262,7 @@ object DebriefReport {
         places: DebriefPlaces,
         window: DebriefWindow,
         mineHeard: Int = 0,
+        friendlyHeard: Int = 0,
     ): String = buildString {
         val whenPhrase = if (window.sitName != null) {
             LanguageText.text("report.in.sit", mapOf("name" to window.sitName))
@@ -1253,6 +1282,7 @@ object DebriefReport {
             append(", ")
             append(LanguageText.text("report.marked.mine", mapOf("n" to "$mineHeard")))
         }
+        if (friendlyHeard > 0) append(", $friendlyHeard marked friendly")
         append(", ")
         append(
             LanguageText.text(
@@ -1366,6 +1396,32 @@ object DebriefReport {
                     else -> LanguageText.text("ui.marked.mine.4")
                 }
                 appendLine("    $line")
+            }
+        }.trimEnd()
+    }
+
+    /** The standard line for each friendly device. The operator's own note is not repeated here. */
+    private fun friendlySection(
+        hits: List<Sighting>,
+        customNames: Map<String, String>,
+        assessed: List<FollowHit>,
+    ): String? {
+        if (hits.isEmpty()) return null
+        return buildString {
+            appendLine(FriendlyCopy.SECTION_INTRO)
+            hits.sortedWith(
+                compareByDescending<Sighting> { Rssi.rank(it.rssi) }.thenBy { it.mac },
+            ).forEach { d ->
+                val kind = if (d.kind == RadioKind.WIFI) "WIFI" else "BLE"
+                appendLine("  · $kind  ${d.mac}  ${d.reportName(customNames)}  ${d.rssi} dBm")
+                append("    ").append(FriendlyCopy.LINE)
+                // Left out of the tracker callouts, so the movement is said here.
+                when (assessed.firstOrNull { it.device.key == d.key }?.verdict) {
+                    Verdict.FOLLOWING -> append(" First heard after the sweep started and stayed with the path.")
+                    Verdict.OWN_LIKELY, Verdict.MOVED_WITH_YOU -> append(" With you the whole sweep.")
+                    else -> Unit
+                }
+                appendLine()
             }
         }.trimEnd()
     }
@@ -1625,6 +1681,7 @@ object DebriefReport {
         customNames: Map<String, String>,
         fleets: List<Fleet>,
         mineKeys: Set<String>,
+        friendlyKeys: Set<String>,
     ): String {
         if (rows.isEmpty()) return ""
         return buildString {
@@ -1632,6 +1689,7 @@ object DebriefReport {
             rows.sortedByDescending { Rssi.rank(it.rssi) }.forEach { d ->
                 appendLine("  · ${wifiLine(d, names, from, now, customNames)}")
                 if (d.key in mineKeys) appendLine(("    " + LanguageText.text("ui.marked.mine")))
+                if (d.key in friendlyKeys) appendLine("    ${FriendlyCopy.LABEL}")
                 d.attentionNotes(fleets).forEach { (sig, note) ->
                     appendLine("    " + LanguageText.text("report.attention", mapOf("name" to sig, "note" to note)))
                 }
@@ -1646,6 +1704,7 @@ object DebriefReport {
         now: Long,
         customNames: Map<String, String>,
         mineKeys: Set<String>,
+        friendlyKeys: Set<String>,
     ): String {
         if (rows.isEmpty()) return ""
         return buildString {
@@ -1653,6 +1712,7 @@ object DebriefReport {
             rows.sortedByDescending { Rssi.rank(it.rssi) }.forEach { d ->
                 appendLine("  · ${bleLine(d, names, from, now, customNames)}")
                 if (d.key in mineKeys) appendLine(("    " + LanguageText.text("ui.marked.mine")))
+                if (d.key in friendlyKeys) appendLine("    ${FriendlyCopy.LABEL}")
             }
         }.trimEnd()
     }
