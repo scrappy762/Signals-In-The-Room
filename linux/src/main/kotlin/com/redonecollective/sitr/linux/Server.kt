@@ -1,5 +1,6 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.domain.project.ProjectFile
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import kotlinx.serialization.json.Json
@@ -82,17 +83,36 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 what == "mics" -> json(x, app.mics())
                 what == "locate" -> json(x, app.located())
                 what == "sound" -> json(x, app.sound())
+                what.startsWith("project/") -> json(x, app.project(what.removePrefix("project/")))
+                what.startsWith("compare/") -> what.split('/').let { json(x, app.compare(it[1], it.getOrElse(2) { "" }, it.getOrElse(3) { "" })) }
                 what.startsWith("drawing/") -> send(x, 200, "image/svg+xml", app.drawing(what.removePrefix("drawing/")).toByteArray())
                 what.startsWith("history/") -> json(x, app.history(what.removePrefix("history/")))
                 else -> send(x, 404, "text/plain", "".toByteArray())
             }
         }
+        if (what == "import" || what.startsWith("import/")) {
+            val data = x.requestBody.readNBytes(ProjectFile.MAX_BYTES + 1)
+            if (data.size > ProjectFile.MAX_BYTES) throw App.Refused("This file is too large to open.")
+            return json(x, app.import(data, what.removePrefix("import").removePrefix("/"), ""))
+        }
         val raw = x.requestBody.readNBytes(1_000_000).decodeToString()
         val b = if (raw.isBlank()) JsonObject(emptyMap()) else Json.parseToJsonElement(raw).jsonObject
         fun text(k: String) = b[k]?.jsonPrimitive?.contentOrNull.orEmpty()
         fun flag(k: String) = b[k]?.jsonPrimitive?.booleanOrNull == true
+        fun mark() = Mark(Resolution.valueOf(text("resolution")), text("note").trim().take(500), System.currentTimeMillis())
         when (what) {
-            "new" -> app.create(text("title"), flag("demo"))
+            "new" -> app.create(text("title"), flag("demo"), text("project"))
+            "unlock" -> return json(x, app.import(null, text("project"), text("password")))
+            "projectnew" -> return send(x, 200, "text/plain", app.newProject(text("name")).toByteArray())
+            "projectname" -> app.renameProject(text("project"), text("name"))
+            "projectdelete" -> app.deleteProject(text("project"), flag("sweeps"))
+            "projectmove" -> app.move(text("sweep"), text("project"))
+            "projectroom" -> app.setRoom(text("project"), text("sweep"), text("room"))
+            "projectmark" -> app.markProject(text("project"), text("key"), mark())
+            "projectreport" -> return send(x, 200, "text/plain", app.projectReport(text("project")).toByteArray())
+            "projectfolder" -> show(app.projectReportDir(text("project")))
+            "share" -> return send(x, 200, "text/plain", app.share(text("project"), (b["sweeps"] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty(), flag("notes"), text("password")).path.toByteArray())
+            "downloads" -> show(Hardware.downloads())
             "open" -> app.open(text("id"))
             "close" -> app.close()
             "delete" -> app.delete(text("id"))
@@ -111,7 +131,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 )
             }
             "mark" -> {
-                val mark = Mark(Resolution.valueOf(text("resolution")), text("note").trim().take(500))
+                val mark = mark()
                 app.edit { it.copy(marks = it.marks + (text("key") to mark)) }
             }
             "start" -> app.start(Phase.valueOf(text("phase")), text("zone"), text("wifi").ifEmpty { null }, b["bt"]?.jsonPrimitive?.intOrNull, text("sdr"), text("preset"), text("lan"))
@@ -127,7 +147,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             "locatestop" -> app.stopLocating()
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
-            "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+            "folder" -> show(app.reportDir())
             "quit" -> {
                 send(x, 200, "text/plain", "ok".toByteArray())
                 return onQuit()
@@ -137,8 +157,15 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
         send(x, 200, "text/plain", "ok".toByteArray())
     }
 
-    private fun report(x: HttpExchange, name: String) {
-        val file = File(app.reportDir(), name)
+    private fun show(folder: File) {
+        Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, folder.path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+    }
+
+    /** `name` for the open sweep's report, `project/id/name` for a project's. */
+    private fun report(x: HttpExchange, path: String) {
+        val name = path.substringAfterLast('/')
+        val dir = if (path.startsWith("project/")) app.projectReportDir(path.split('/')[1]) else app.reportDir()
+        val file = File(dir, name)
         if (!Regex("[A-Za-z0-9_.\\-]+").matches(name) || !file.isFile) return send(x, 404, "text/plain", "Not found".toByteArray())
         send(x, 200, type(name), file.readBytes())
     }
