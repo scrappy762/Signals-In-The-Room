@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Signals in the Room
+Comment=Survey the Wi-Fi, Bluetooth and radio signals around you
+Exec=/opt/sitr/bin/sitr
+Icon=sitr
+Terminal=false
+Categories=Utility;Network;
+StartupWMClass=sitr

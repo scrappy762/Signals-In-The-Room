@@ -842,7 +842,7 @@ class SitrApp : Application() {
         if (started) return
         started = true
         config = ConfigStore(this)
-        RadioDb.init(this)
+        RadioDb.init { assets.open("lookups/radiodb.bin") }
         devices = DeviceStore()
         logs = LogStore(this)
         sits = SitStore(this, scope)

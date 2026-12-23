@@ -1,6 +1,6 @@
 package com.redonecollective.sitr.domain
 
-import android.content.Context
+import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
@@ -33,11 +33,12 @@ object RadioDb {
     var nameCount: Int = 0
         private set
 
-    fun init(context: Context) {
+    /** [open] returns the packed `lookups/radiodb.bin`. */
+    fun init(open: () -> InputStream) {
         if (ready) return
         synchronized(lock) {
             if (ready) return
-            context.applicationContext.assets.open("lookups/radiodb.bin").use { input ->
+            open().use { input ->
                 parse(input.readBytes())
             }
             ready = true
