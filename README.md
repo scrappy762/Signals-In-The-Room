@@ -315,6 +315,19 @@ The level is based only on what the listed receivers received during that Sweep.
 probability, and not a clearance: devices that were off, silent, wired or outside the receivers' ranges
 would not appear. The report says so next to the level.
 
+### Projects
+
+**Reports → Projects** keeps the sweeps of one client or site together. New sweeps go into the project you pick with
+**Put new sweeps in here**.
+
+- **Project report (PDF)** is built from every sweep in the project.
+- **Over time** follows each device through the visits to one place. **Compare two sweeps** shows what is new, gone or
+  stronger. Devices that change their address are counted, not followed.
+- **Share project**, or **Share** on one sweep, makes one `.sitr` file for the [Linux app](linux/README.md#projects) or
+  another phone. **Import sweeps** reads one. Nothing is uploaded: you send the file yourself.
+- A file can have a password. Notes can be left out. GPS positions and cell towers are left out unless you tick them.
+- Sweeps in a project are kept until you delete them. Outside a project the phone keeps the newest 10.
+
 ### Email report + raw data
 
 Attaches the PDF report, the raw sweep data (CSV and JSON lines), one SDR signal list per receiver and
@@ -324,12 +337,14 @@ it once the phone is online. This needs an email account already set up on the p
 
 ### File names
 
-Every exported file starts with `TSCM-Sweep-`:
+Exported files start with `TSCM-`, except a project or sweep to share:
 
 | File | Example |
 |---|---|
 | Report | `TSCM-Sweep-report-20261126-100924.pdf` / `.txt` |
 | Compare | `TSCM-Sweep-compare-….pdf` / `.txt` |
+| Project report | `TSCM-Project-report-….pdf` |
+| Project or sweep to share | `<name>-20261126-1009.sitr` |
 | Sweep raw data | `TSCM-Sweep-data-<name>-….csv` / `.jsonl` / `.kml` / `.gpx` |
 | WiGLE format | `TSCM-Sweep-data-wigle-….csv` |
 | SDR signal list | `TSCM-Sweep-sdr-24M-1.7G-….csv`, `TSCM-Sweep-sdr-1M-6G-….csv` |

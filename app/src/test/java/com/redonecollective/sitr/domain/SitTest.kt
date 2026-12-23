@@ -49,6 +49,16 @@ class SitTest {
     }
 
     @Test
+    fun sweepsInAProjectAreNeverDropped() {
+        val all = (20 downTo 1).map { SitSummary("$it", "s$it", it.toLong()) }
+        assertEquals((10 downTo 1).map { "$it" }, Sit.overCap(all, emptySet()).map { it.id })
+        // The oldest five are in a project, so ten of the other fifteen stay.
+        assertEquals(listOf("10", "9", "8", "7", "6"), Sit.overCap(all, setOf("1", "2", "3", "4", "5")).map { it.id })
+        // Nobody knows what is in a project, so nothing goes.
+        assertTrue(Sit.overCap(all, null).isEmpty())
+    }
+
+    @Test
     fun startCopiesCurrentlyHeardAndSkipsGone() {
         val cam = radio("BLE:AA:AA:AA:AA:AA:01", fleetIds = setOf("fleet-axon"), firstSeen = 1_000L)
         val gone = radio("BLE:AA:AA:AA:AA:AA:02", gone = true, lastSeen = 1_000L)

@@ -1,5 +1,7 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.domain.SitFile
+import com.redonecollective.sitr.domain.project.SweepSource
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -29,7 +31,12 @@ enum class Resolution(val label: String) {
 }
 
 @Serializable
-data class Mark(val resolution: Resolution = Resolution.OPEN, val note: String = "")
+data class Mark(
+    val resolution: Resolution = Resolution.OPEN,
+    val note: String = "",
+    /** When it was made. 0 on marks from before projects, which count as made at the end of their sweep. */
+    val at: Long = 0,
+)
 
 /** Strongest signal in each phase. Null where it was not heard. */
 @Serializable
@@ -67,6 +74,8 @@ data class ApRecord(
     val history: List<Sample> = emptyList(),
     val phases: Set<Phase> = emptySet(),
     val zones: Set<String> = emptySet(),
+    /** The phone that heard it marked it for extra attention. */
+    val phoneFlag: Boolean = false,
 )
 
 @Serializable
@@ -113,6 +122,8 @@ data class BleRecord(
     val history: List<Sample> = emptyList(),
     val phases: Set<Phase> = emptySet(),
     val zones: Set<String> = emptySet(),
+    /** The phone that heard it marked it for extra attention. */
+    val phoneFlag: Boolean = false,
 )
 
 @Serializable
@@ -124,6 +135,8 @@ data class CaptureSpan(
     val wifi: Boolean = false,
     val bt: Boolean = false,
     val sdr: String = "",
+    /** Taken with a phone, which hears access points but not the devices using them. */
+    val phone: Boolean = false,
 )
 
 /** What the operator did by hand. Drives the scope disclaimer. */
@@ -159,7 +172,16 @@ data class Job(
     val lan: List<LanScan> = emptyList(),
     /** Made-up signals from the built-in demo. Marked on every page of a report. */
     val demo: Boolean = false,
+    /** The same on every device this sweep is copied to. Blank until it first joins a project or leaves this laptop. */
+    val uid: String = "",
+    val source: SweepSource = SweepSource.LAPTOP,
 ) {
+    /** When it was taken, which for a sweep from another device is not when it arrived here. */
+    val start: Long get() = captures.minOfOrNull { it.start } ?: createdAt
+    val end: Long get() = captures.maxOfOrNull { it.end } ?: createdAt
+    val roomNames: List<String> get() = captures.filter { it.phase == Phase.ROOM }.map { it.zone.trim() }.filter { it.isNotEmpty() }.distinct()
+    val roomDone: Boolean get() = captures.any { it.phase == Phase.ROOM }
+
     /** This laptop's own addresses, which show up on the air while it scans a network. */
     val ownMacs: Set<String> get() = lan.map { it.ownMac }.filter { it.isNotEmpty() }.toSet()
 
@@ -167,11 +189,13 @@ data class Job(
 }
 
 /** Jobs on disk, readable only by this user. */
-class JobStore(private val root: File) {
+class JobStore(val root: File) {
     private val json = Json { ignoreUnknownKeys = true }
 
     init {
         private(root)
+        // Folders are named after clients, and their reports are in there too.
+        private(File(root.absoluteFile.parentFile, "projects"))
     }
 
     fun dir(id: String): File {
@@ -179,12 +203,14 @@ class JobStore(private val root: File) {
         return File(root, id)
     }
 
-    fun create(title: String, now: Long, demo: Boolean = false): Job {
+    fun create(title: String, now: Long, demo: Boolean = false): Job = Job(id = newId(now), title = title.ifBlank { "Survey" }, createdAt = now, demo = demo).also(::save)
+
+    fun newId(now: Long): String {
         val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneId.systemDefault()).format(Instant.ofEpochMilli(now))
         var id = stamp
         var n = 2
         while (dir(id).exists()) id = "$stamp-${n++}"
-        return Job(id = id, title = title.ifBlank { "Survey" }, createdAt = now, demo = demo).also(::save)
+        return id
     }
 
     fun save(job: Job) {
@@ -200,6 +226,19 @@ class JobStore(private val root: File) {
 
     fun list(): List<Job> = root.listFiles { f -> f.isDirectory && ID.matches(f.name) }.orEmpty()
         .mapNotNull { load(it.name) }.sortedByDescending { it.createdAt }
+
+    fun exists(id: String): Boolean = ID.matches(id) && File(dir(id), "job.json").isFile
+
+    /** The phone's own file for a sweep that came from one, so passing the sweep on loses nothing. */
+    fun phone(id: String): SitFile? = File(dir(id), "phone.json").takeIf { it.isFile }?.let { f -> runCatching { json.decodeFromString<SitFile>(f.readText()) }.getOrNull() }
+
+    fun savePhone(id: String, sit: SitFile) {
+        private(dir(id))
+        File(dir(id), "phone.json").writeText(json.encodeToString(sit))
+    }
+
+    fun text(job: Job): String = json.encodeToString(job)
+    fun parse(text: String): Job = json.decodeFromString(text)
 
     fun delete(id: String) {
         dir(id).deleteRecursively()

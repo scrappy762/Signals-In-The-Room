@@ -49,6 +49,7 @@ object Screening {
             SignatureClass.DRONE in kinds -> lower(by(max, -70, -90)) to "Matches a drone signature ($name)."
             SignatureClass.MESH in kinds -> lower(by(max, -75, -90)) to "Long-range data radio ($name). Can carry data off site without Wi-Fi."
             SignatureClass.BEACON in kinds -> (if (max >= -60) Priority.MEDIUM else Priority.LOW) to "Fixed beacon ($name). Find the device it is built into."
+            d.phoneFlag -> Priority.MEDIUM to PHONE
             else -> return@mapNotNull null
         }
         val note = outside(d.levels) { priority = it(priority) }
@@ -67,6 +68,7 @@ object Screening {
             ap.adhoc -> by(max, -60, -80).let(::lower) to "Peer-to-peer (ad hoc) network rather than a normal access point."
             module(ap.vendor) -> lower(by(max, -65, -82)) to "Access point run by a bare Wi-Fi module (${ap.vendor}). Used in many gadgets, and in home-made cameras and bugs."
             ap.ssid.isEmpty() && !sameBox && max >= -65 -> Priority.MEDIUM to "Strong network that hides its name and does not match any other equipment heard."
+            ap.phoneFlag -> Priority.MEDIUM to PHONE
             else -> return@mapNotNull null
         }
         val note = outside(ap.levels) { priority = it(priority) }
@@ -209,6 +211,8 @@ object Screening {
     private fun over(db: Float) = String.format(Locale.US, "%.0f dB over noise", db)
 
     // ---------- shared ----------
+
+    private const val PHONE = "Marked for extra attention by the phone that heard it."
 
     private val WATCHED = setOf(
         SignatureClass.FINDER, SignatureClass.SURVEILLANCE, SignatureClass.HACKING, SignatureClass.CAMERA, SignatureClass.GLASSES,

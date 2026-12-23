@@ -52,6 +52,13 @@ object Sit {
         )
     }
 
+    /**
+     * Sweeps over the limit, oldest last. Sweeps in a project ([kept]) are never dropped and do not count. Null means
+     * that nobody knows which those are, so nothing is dropped.
+     */
+    fun overCap(closed: List<SitSummary>, kept: Set<String>?): List<SitSummary> =
+        if (kept == null) emptyList() else closed.filter { it.id !in kept }.drop(CLOSED_CAP)
+
     fun pinned(
         key: String,
         fleetIds: Set<String>,

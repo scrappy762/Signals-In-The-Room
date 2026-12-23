@@ -45,6 +45,8 @@ import java.io.File
 class SitStore(
     context: Context,
     private val scope: CoroutineScope,
+    /** Sweeps that belong to a project and are never cleaned up. Null when that cannot be read. */
+    private val inProjects: () -> Set<String>? = { emptySet() },
 ) {
     private val appContext = context.applicationContext
     private val dir = File(context.filesDir, "sits").apply { mkdirs() }
@@ -293,15 +295,35 @@ class SitStore(
         }
     }
 
+    /** Sweeps in a project stay. */
     suspend fun deleteAllClosed() {
         mutex.withLock {
-            val ids = synchronized(lock) { closed.map { it.id } }
+            val kept = withContext(Dispatchers.IO) { inProjects() } ?: return
+            val ids = synchronized(lock) { closed.map { it.id } } - kept
             withContext(Dispatchers.IO) {
                 ids.forEach { File(dir, "$it.json").delete() }
             }
             synchronized(lock) {
-                closed = emptyList()
-                if (selectedId != null && open?.summary?.id != selectedId) selectedId = null
+                closed = closed.filter { it.id in kept }
+                if (selectedId in ids) selectedId = null
+                publishLocked()
+            }
+        }
+    }
+
+    /** Saves an ended sweep that came from another device, or a changed copy of one that is here. */
+    suspend fun put(file: SitFile) {
+        require(file.summary.endAt != null)
+        mutex.withLock {
+            check(synchronized(lock) { open?.summary?.id } != file.summary.id) { "This sweep is still recording." }
+            withContext(Dispatchers.IO) {
+                // Written beside the old file, then swapped in, so a full phone keeps what it had.
+                val part = File(dir, "${file.summary.id}.json.part")
+                part.writeText(json.encodeToString(file))
+                if (!part.renameTo(File(dir, "${file.summary.id}.json"))) throw java.io.IOException("Could not save the sweep.")
+            }
+            synchronized(lock) {
+                closed = (closed.filterNot { it.id == file.summary.id } + file.summary).sortedByDescending { it.startAt }
                 publishLocked()
             }
         }
@@ -401,6 +423,10 @@ class SitStore(
         }
         val id = synchronized(lock) { selectedId } ?: return null
         val file = readFileBlocking(id) ?: return null
+        return debriefOf(file, now)
+    }
+
+    fun debriefOf(file: SitFile, now: Long = System.currentTimeMillis()): SitDebrief {
         val end = file.summary.endAt ?: now
         return SitDebrief(
             name = file.summary.name,
@@ -510,8 +536,9 @@ class SitStore(
 
     private fun pruneClosedLocked(): String? {
         if (closed.size <= Sit.CLOSED_CAP) return null
-        val drop = closed.drop(Sit.CLOSED_CAP)
-        closed = closed.take(Sit.CLOSED_CAP)
+        val drop = Sit.overCap(closed, inProjects())
+        if (drop.isEmpty()) return null
+        closed = closed - drop.toSet()
         drop.forEach { row ->
             runCatching { File(dir, "${row.id}.json").delete() }
             if (selectedId == row.id) selectedId = null

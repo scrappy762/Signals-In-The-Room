@@ -23,18 +23,38 @@ looking for, without a SITR-RX1. It is free: no activation and no subscription.
 
 The installer adds the few packages it needs from Fedora or Debian (12 or newer), including Chromium when no similar browser is
 installed. Chromium shows the app's window and makes the PDF. Java is included. To install a newer
-version, do the same again; your jobs are kept. To remove it: `sudo /opt/sitr/uninstall.sh`.
+version, do the same again; your projects and sweeps are kept. To remove it: `sudo /opt/sitr/uninstall.sh`.
 
 The download is for 64-bit Intel and AMD laptops.
 
 ## Use
 
-1. Create a job. **Try the demo** makes one with made-up signals, to look around without any radios.
+1. Create a project for the client or site, then start a sweep in it. **Try the demo** makes a sweep with made-up
+   signals, to look around without any radios.
 2. Pick **Outside** and capture for a few minutes away from the rooms. This is the reference.
 3. Pick **In the room**, name the room and capture there. Repeat for each room.
-4. Under **Job and report**, tick the client's own networks.
+4. Under **Sweep and report**, tick the client's own networks.
 5. Work through **To check**. **Find it** shows a live signal reading for one device.
 6. **Build report** makes a PDF, plus CSV files of everything heard.
+
+### Projects
+
+A project holds every sweep of one client or site: from this laptop, from the Android app, or from another operator.
+Jobs from older versions are listed under **Sweeps not in a project**. Add them to a project, or leave them there.
+
+- **Build report** on the project's page covers all of its sweeps. Each is screened against its own outside reference.
+- **To check** lists everything flagged, once. What you record there goes to each sweep that flagged it.
+- **Over time** follows each device through the visits to one place. Give those sweeps the same name under **Place**.
+- **Compare two** shows what is new, gone or stronger between any two sweeps.
+
+To bring in a sweep from the phone: in the Android app open **Reports → Projects**, pick the project or the sweep, tap
+**Share**, and get the file to the laptop by USB cable, email or any other way. Then choose **Import sweeps** here.
+Importing a newer copy of a sweep updates it and keeps what you marked. A phone hears access points and Bluetooth, but
+not which devices use a network, and its signal levels are not compared with the laptop's.
+
+**Share project** saves one `.sitr` file in Downloads that another laptop or phone can import. It holds every address
+and network name that was heard and the names of places, so set a password when it goes by email. Untick **Include my
+name, notes and on-site results** to leave those out. Demo sweeps cannot be shared.
 
 ### Scan the client's network
 
@@ -98,7 +118,7 @@ It uses the same signature list, maker lookup and frequency plan as the Android 
 Captures only receive. They never join, probe, disconnect or interfere with a network, and Bluetooth
 scanning is passive. The one part that sends anything is the client network scan, which runs only when
 you start it. It never logs in, guesses passwords or reads traffic. Wi-Fi message content is cut off inside the radio helper, so it is never stored or
-shown. Nothing is sent to the internet. Jobs are in `~/.local/share/sitr`, readable only by your user.
+shown. Nothing is sent to the internet. Projects and sweeps are in `~/.local/share/sitr`, readable only by your user.
 
 Survey only places where you have permission to.
 

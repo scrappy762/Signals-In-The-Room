@@ -121,9 +121,24 @@ fun ReportsScreen(
     val topic = topicName?.let { name ->
         ReportTopic.entries.firstOrNull { it.name == name }
     }
-    BackHandler(enabled = topic != null) { topicName = null }
+    var projectId by rememberSaveable { mutableStateOf<String?>(null) }
+    val projects by vm.projects.ui.collectAsStateWithLifecycle()
+    fun openProject(id: String?) {
+        projectId = id
+        vm.projects.open(id)
+    }
+    fun back() {
+        if (topic == ReportTopic.PROJECTS && projectId != null) {
+            openProject(null)
+        } else {
+            topicName = null
+        }
+    }
+    // The screen remembers its folder when the app is brought back. The folder has to be read again then.
+    LaunchedEffect(Unit) { projectId?.let(vm.projects::open) }
+    BackHandler(enabled = topic != null) { back() }
     val scroll = rememberScrollState()
-    LaunchedEffect(topicName) { scroll.scrollTo(0) }
+    LaunchedEffect(topicName, projectId) { scroll.scrollTo(0) }
     val pathModel by vm.sitPath.collectAsStateWithLifecycle()
     val sitKey = "${state.sit.selectedId}:${state.sit.open?.id}"
     var pathViewport by remember(sitKey) { mutableStateOf<SitPathPlot.Viewport?>(null) }
@@ -162,7 +177,7 @@ fun ReportsScreen(
                 title = topic?.title() ?: LanguageText.text("tab.reports"),
                 navigationIcon = {
                     if (topic != null) {
-                        IconButton(onClick = { topicName = null }) {
+                        IconButton(onClick = ::back) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, LanguageText.text("chrome.back"))
                         }
                     }
@@ -268,7 +283,7 @@ fun ReportsScreen(
                                         "duration" to dur,
                                         "n" to row.radioCount.toString(),
                                     ),
-                                ) + extra,
+                                ) + extra + projects.folderOf(row.id)?.let { " \u00b7 ${it.name}" }.orEmpty(),
                                 onSelect = { vm.selectSit(row.id) },
                             )
                         }
@@ -308,6 +323,12 @@ fun ReportsScreen(
                     ) { Text(LanguageText.text("ui.delete.all.sits")) }
                 }
             }
+            ReportTopicRow(
+                title = ReportTopic.PROJECTS.title(),
+                value = projects.projects.firstOrNull { it.id == projects.current }?.let { "New sweeps go into ${it.name}." }
+                    ?: "Keep a client's sweeps together, compare them over time, and share them.",
+                onClick = { topicName = ReportTopic.PROJECTS.name },
+            )
             ReportTopicList(
                 using = usingSitLabel(state),
                 onOpen = { topicName = it.name },
@@ -332,6 +353,10 @@ fun ReportsScreen(
                 value = LanguageText.text("ui.search.log.new.signatures"),
                 onClick = { topicName = ReportTopic.CANDIDATES.name },
             )
+            }
+
+            if (topic == ReportTopic.PROJECTS) {
+                ProjectsPage(state, vm, projectId, ::openProject)
             }
 
             if (topic == ReportTopic.PLACES) {
@@ -854,7 +879,13 @@ fun ReportsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Sit.dropWarning(state.sit.closed)?.let { warn ->
+                    projects.projects.firstOrNull { it.id == projects.current }?.let {
+                        Text(
+                            "This sweep goes into the project ${it.name}. Change that under Projects.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    } ?: Sit.dropWarning(state.sit.closed.filter { projects.folderOf(it.id) == null })?.let { warn ->
                         Text(
                             warn,
                             style = MaterialTheme.typography.bodySmall,
@@ -918,7 +949,9 @@ fun ReportsScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteAll = false },
             title = { Text(LanguageText.text("ui.delete.all.sits.2")) },
-            text = { Text(LanguageText.text("ui.removes.saved.sits.phone")) },
+            text = {
+                Text(LanguageText.text("ui.removes.saved.sits.phone") + if (projects.projects.any { it.sweeps.isNotEmpty() }) "\n\nSweeps in a project are kept." else "")
+            },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDeleteAll = false
@@ -1246,9 +1279,10 @@ private enum class ReportTopic(val titleKey: String) {
     CANDIDATES("reports.candidates"),
     PLACES("ui.seen.more.than.one"),
     AIRCRAFT("reports.aircraft"),
+    PROJECTS(""),
     ;
 
-    fun title(): String = LanguageText.text(titleKey)
+    fun title(): String = if (this == PROJECTS) "Projects" else LanguageText.text(titleKey)
 }
 
 private fun usingSitLabel(state: SitrUi): String {

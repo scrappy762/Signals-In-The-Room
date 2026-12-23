@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.Icons
 import androidx.compose.material3.Icon
@@ -165,7 +166,9 @@ private fun ModeCardView(card: ModeCard, onClick: () -> Unit) {
 @Composable
 fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
     val open = state.sit.open
-    val closed = state.sit.closed
+    val projects by vm.projects.ui.collectAsStateWithLifecycle()
+    // Another client's baseline says nothing about this room.
+    val closed = state.sit.closed.filter { projects.folderOf(it.id)?.id == projects.current }
     val baseline: SitSummary? = closed
         .filter { isBaseline(it) }
         .maxByOrNull { it.startAt }
@@ -177,6 +180,7 @@ fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
             Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            projects.projects.firstOrNull { it.id == projects.current }?.let { BarLine("Project: ${it.name}") }
             when {
                 open != null && isBaseline(open) -> {
                     BarLine("Recording baseline. Stand outside the room or in the hallway.")
