@@ -25,6 +25,11 @@ kotlin {
             "com/redonecollective/sitr/data/SdrLocator.kt",
         )
     }
+    // The file that moves between the two apps is tested in both builds.
+    sourceSets["test"].kotlin.apply {
+        srcDir("../app/src/test/java")
+        include("com/redonecollective/sitr/linux/**", "com/redonecollective/sitr/domain/project/**")
+    }
 }
 
 java {

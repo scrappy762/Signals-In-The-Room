@@ -97,8 +97,8 @@ class App(
         if (siblings.isNotEmpty()) sameSort(demo || demoOnly, siblings)
         var job = store.create(title.trim().take(120), System.currentTimeMillis(), demo || demoOnly)
         if (job.demo) job = job.copy(clientNetworks = Demo.CLIENT_NETWORKS)
-        // The next visit to a site has the same networks and usually the same operator.
-        if (siblings.isNotEmpty() && !job.demo) job = job.copy(clientNetworks = siblings.flatMap { it.clientNetworks }.distinct(), operator = siblings.maxBy { it.start }.operator)
+        // The next visit to a site has the same networks.
+        if (siblings.isNotEmpty() && !job.demo) job = job.copy(clientNetworks = siblings.flatMap { it.clientNetworks }.distinct())
         if (project.isNotEmpty()) {
             job = job.copy(uid = UUID.randomUUID().toString(), zone = job.title)
             projects.add(project, job.id)
