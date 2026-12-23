@@ -907,16 +907,33 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     val staticMode = vm.mode.collectAsStateWithLifecycle().value == OperatingMode.STATIC
                     Column(Modifier.fillMaxSize()) {
-                        if (staticMode) StaticSweepBar(state, vm)
-                        Box(Modifier.weight(1f)) {
-                            LivePane(
-                                state = state,
-                                vm = vm,
-                                onOpen = {
-                                    vm.select(it)
-                                    nav.navigate("detail")
-                                },
+                        if (state.settings.receiver.isSdr) {
+                            val activationNow by vm.activation.collectAsStateWithLifecycle()
+                            RfCapturePanel(
+                                sdr = vm.sdr,
+                                receiver = state.settings.receiver,
+                                locked = !activationNow.unlocked,
+                                onOpenSpectrum = { nav.navigate("sdr") { launchSingleTop = true } },
                             )
+                        }
+                        if (staticMode) StaticSweepBar(state, vm)
+                        LiveScanBar(state, vm)
+                        Box(Modifier.weight(1f)) {
+                            CompositionLocalProvider(
+                                LocalFindBySound provides { device ->
+                                    vm.findBySound(device)
+                                    nav.navigate("hunt") { launchSingleTop = true }
+                                },
+                            ) {
+                                LivePane(
+                                    state = state,
+                                    vm = vm,
+                                    onOpen = {
+                                        vm.select(it)
+                                        nav.navigate("detail")
+                                    },
+                                )
+                            }
                         }
                     }
                     AnimatedVisibility(
@@ -1122,6 +1139,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                     demoMode = state.settings.demoMode,
                     huntBeep = state.settings.huntBeep,
                     huntVibrate = state.settings.huntVibrate,
+                    fromLive = nav.previousBackStackEntry?.destination?.route == "live",
                     onBack = {
                         vm.stopHunt()
                         nav.popBackStack()
