@@ -340,3 +340,5 @@ $("quit").onclick = () => call("quit", {}).then(() => { document.body.replaceChi
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && picked) { picked = null; $("detail").hidden = true; } });
 showHome().catch((e) => toast(e.message));
 setInterval(() => { if (state) refresh(); }, 1000);
+// The list of jobs has nothing to refresh, but SITR closes itself when its window goes quiet.
+setInterval(() => { if (!state) call("state").catch(() => {}); }, 30000);

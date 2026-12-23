@@ -25,6 +25,10 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
     private val key: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
     private val host = "127.0.0.1:${http.address.port}"
+    @Volatile private var lastAsked = System.nanoTime()
+
+    /** How long the window has asked for nothing. An open one asks every second, or every minute when hidden. */
+    val quietSeconds: Long get() = (System.nanoTime() - lastAsked) / 1_000_000_000L
     val url: String get() = "http://$host/#$key"
 
     fun start() {
@@ -43,6 +47,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             if (path.startsWith("/api/") || path.startsWith("/report/")) {
                 val given = x.requestHeaders.getFirst("X-Sitr-Key") ?: cookie(x)
                 if (!MessageDigest.isEqual(given.toByteArray(), key.toByteArray())) return send(x, 403, "text/plain", "no".toByteArray())
+                lastAsked = System.nanoTime()
             }
             when {
                 path.startsWith("/api/") -> api(x, path.removePrefix("/api/"))
