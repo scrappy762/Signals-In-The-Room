@@ -1,0 +1,178 @@
+package com.redonecollective.sitr.linux
+
+import com.redonecollective.sitr.domain.ReceiverSource
+import com.redonecollective.sitr.domain.net.NetworkCheck
+import com.redonecollective.sitr.domain.sdr.SdrResults
+import com.redonecollective.sitr.domain.sdr.SdrSweep
+import java.io.ByteArrayOutputStream
+import kotlin.random.Random
+
+/** Builds Wi-Fi and Bluetooth records byte for byte as the radio helper sends them. Used by the demo and the tests. */
+object Frames {
+    fun radiotap(freq: Int, rssi: Int): ByteArray =
+        // Flags, rate, channel, antenna signal.
+        byteArrayOf(0, 0, 15, 0, 0x2E, 0, 0, 0, 0, 2, freq.toByte(), (freq shr 8).toByte(), 0, 0, rssi.toByte())
+
+    fun mac(s: String): ByteArray = s.split(':').map { it.toInt(16).toByte() }.toByteArray()
+
+    private fun ie(id: Int, data: ByteArray) = byteArrayOf(id.toByte(), data.size.toByte()) + data
+
+    private fun head(fc0: Int, fc1: Int, a1: String, a2: String, a3: String) = byteArrayOf(fc0.toByte(), fc1.toByte(), 0, 0) + mac(a1) + mac(a2) + mac(a3) + byteArrayOf(0, 0)
+
+    /** [akms] are the key types: 2 is a WPA2 password, 8 is WPA3. Empty is an open network. */
+    fun beacon(bssid: String, ssid: String, freq: Int, rssi: Int, akms: List<Int> = listOf(2), extra: ByteArray = ByteArray(0)): ByteArray {
+        val rsn = if (akms.isEmpty()) ByteArray(0) else ie(
+            48,
+            byteArrayOf(1, 0, 0, 0x0F, 0xAC.toByte(), 4, 1, 0, 0, 0x0F, 0xAC.toByte(), 4, akms.size.toByte(), 0) +
+                akms.flatMap { listOf(0, 0x0F, 0xAC.toByte(), it.toByte()) }.toByteArray() + byteArrayOf(0, 0),
+        )
+        return radiotap(freq, rssi) + head(0x80, 0, BROADCAST, bssid, bssid) + ByteArray(8) + byteArrayOf(100, 0, if (akms.isEmpty()) 1 else 0x11, 0) +
+            ie(0, ssid.toByteArray()) + ie(3, byteArrayOf(Dot11Parser.channelOf(freq).toByte())) + rsn + extra
+    }
+
+    fun probe(station: String, ssid: String, freq: Int, rssi: Int) = radiotap(freq, rssi) + head(0x40, 0, BROADCAST, station, BROADCAST) + ie(0, ssid.toByteArray())
+
+    fun toAp(station: String, bssid: String, freq: Int, rssi: Int) = radiotap(freq, rssi) + head(0x88, 1, bssid, station, bssid)
+    fun fromAp(station: String, bssid: String, freq: Int, rssi: Int) = radiotap(freq, rssi) + head(0x88, 2, station, bssid, bssid)
+
+    fun advert(mac: String, random: Boolean, rssi: Int, vararg fields: ByteArray): ByteArray =
+        byteArrayOf(0x13, 0, if (random) 1 else 0) + mac(mac).reversedArray() + byteArrayOf(1, 0, 127, rssi.toByte()) + fields.fold(ByteArray(0)) { a, f -> a + (f.size.toByte()) + f }
+
+    fun name(s: String) = byteArrayOf(0x09) + s.toByteArray()
+    fun maker(id: Int, vararg data: Int) = byteArrayOf(0xFF.toByte(), id.toByte(), (id shr 8).toByte()) + data.map { it.toByte() }.toByteArray()
+    fun services(vararg id: Int) = byteArrayOf(0x03) + id.flatMap { listOf(it.toByte(), (it shr 8).toByte()) }.toByteArray()
+
+    const val BROADCAST = "FF:FF:FF:FF:FF:FF"
+}
+
+/** A made-up site, fed through the same path as real radios, for trying the app without hardware. */
+class Demo(private val survey: () -> Survey) : RadioFeed {
+    @Volatile override var state = RadioState()
+        private set
+    private var worker: Thread? = null
+    @Volatile private var stop = false
+
+    private class Net(val bssid: String, val ssid: String, val freq: Int, val room: Int, val outside: Int, val akms: List<Int> = listOf(2))
+    private class Sta(val mac: String, val net: String?, val room: Int, val outside: Int?, val asks: List<String> = emptyList())
+    private class Ble(val mac: String, val random: Boolean, val room: Int, val outside: Int?, val fields: List<ByteArray>)
+
+    private val nets = listOf(
+        Net("3C:62:F0:10:20:31", "Demo Office", 2462, -41, -68), Net("3C:62:F0:10:20:30", "Demo Office", 5220, -48, -80, listOf(2, 8)),
+        Net("F0:09:0D:44:55:60", "Demo Office Guest", 2437, -57, -74), Net("84:70:D7:01:02:03", "Neighbor Cafe", 2437, -79, -62),
+        Net("84:70:D7:01:02:04", "", 5785, -84, -70), Net("24:0A:C4:0A:0B:0C", "SETUP-0A0B", 2412, -52, -88, emptyList()),
+    )
+    private val clients = listOf(
+        Sta("5C:B4:7E:00:11:01", nets[1].bssid, -44, null), Sta("74:DA:78:00:11:02", nets[0].bssid, -55, null), Sta("F6:E4:52:00:11:03", nets[1].bssid, -38, null),
+        Sta("18:B4:30:00:11:04", nets[1].bssid, -51, null), Sta("3C:5C:C4:00:11:05", nets[0].bssid, -60, null), Sta("24:0A:C4:00:11:06", nets[0].bssid, -49, null),
+        Sta("52:C6:9C:00:11:07", nets[2].bssid, -62, -75), Sta("D8:28:C9:00:11:08", nets[0].bssid, -64, null), Sta("28:DE:1C:00:11:09", nets[3].bssid, -83, -66),
+        Sta("16:1A:57:00:11:0A", null, -35, null), Sta("7A:90:55:00:11:0B", null, -58, -60, listOf("Demo Office")),
+        Sta("30:52:CB:00:11:0C", null, -61, null, listOf("Demo Office", "HomeNet-5G")), Sta("62:DD:76:00:11:0D", null, -72, -64, listOf("Airport Free WiFi")),
+        Sta("B2:8B:07:00:11:0E", null, -80, -70),
+    )
+    private val adverts = listOf(
+        Ble("E9:6B:9D:00:22:01", true, -58, null, listOf(Frames.services(0xFEED))),
+        Ble("F1:72:D1:00:22:02", true, -88, -70, listOf(Frames.maker(0x4C, 0x12, 0x19, *IntArray(25) { it }))),
+        Ble("5A:11:22:00:22:03", true, -47, null, listOf(Frames.maker(0x4C, 0x10, 5, 1, 0x18, 0, 0, 0))),
+        Ble("6B:11:22:00:22:04", true, -66, -71, listOf(Frames.maker(0x4C, 0x10, 5, 1, 0x18, 0, 0, 0))),
+        Ble("74:DA:78:00:11:03", false, -63, null, listOf(Frames.name("HP LaserJet Demo"))),
+        Ble("C8:A6:EF:00:22:06", false, -70, null, listOf(Frames.name("[TV] Demo Lobby"), Frames.maker(0x75, 0x42, 4))),
+    )
+
+    override fun start(wifi: String?, bt: Int?) {
+        if (worker?.isAlive == true) return
+        stop = false
+        state = RadioState(running = true, wifi = wifi != null, bt = bt != null, freqs = nets.map { it.freq }.distinct().sorted())
+        worker = Thread({
+            val rnd = Random(7)
+            var tick = 0
+            while (!stop) {
+                step(tick++, rnd, System.currentTimeMillis(), wifi != null, bt != null)
+                if (!state.locked) state = state.copy(freqMhz = state.freqs[tick % state.freqs.size], wifiQuietSec = 0, btQuietSec = 0)
+                Thread.sleep(250)
+            }
+            state = RadioState()
+        }, "demo").apply { isDaemon = true; start() }
+    }
+
+    fun step(tick: Int, rnd: Random, now: Long, wifi: Boolean = true, bt: Boolean = true) {
+        val s = survey()
+        val out = s.phase == Phase.BASELINE
+        fun near(v: Int) = v + rnd.nextInt(-3, 4)
+        if (wifi) {
+            for (n in nets) hear(s, Frames.beacon(n.bssid, n.ssid, n.freq, near(if (out) n.outside else n.room), n.akms), now)
+            for ((i, c) in clients.withIndex()) {
+                val level = near((if (out) c.outside else c.room) ?: continue)
+                if ((tick + i) % 4 != 0) continue
+                val net = nets.firstOrNull { it.bssid == c.net }
+                if (net != null) {
+                    hear(s, Frames.toAp(c.mac, net.bssid, net.freq, level), now)
+                    hear(s, Frames.fromAp(c.mac, net.bssid, net.freq, near(net.room)), now)
+                } else if (c.asks.isEmpty()) hear(s, Frames.probe(c.mac, "", 2437, level), now)
+                else hear(s, Frames.probe(c.mac, c.asks[tick / 4 % c.asks.size], 2437, level), now)
+            }
+        }
+        if (bt) for (b in adverts) {
+            val level = (if (out) b.outside else b.room) ?: continue
+            BleAdvert.parse(Frames.advert(b.mac, b.random, near(level), *b.fields.toTypedArray()), now)?.let { s.onBle(it, now) }
+        }
+    }
+
+    private fun hear(s: Survey, frame: ByteArray, now: Long) {
+        Dot11Parser.parse(frame)?.let { s.onWifi(it, now) }
+    }
+
+    /** One made-up spectrum pass. */
+    fun spectrum(now: Long) {
+        val s = survey()
+        val floor = -48f
+        val town = listOf(97_100_000L to 34f, 162_550_000L to 18f, 460_225_000L to 15f, 751_000_000L to 22f, 881_500_000L to 24f)
+        val room = listOf(433_920_000L to 31f, 418_000_000L to 27f)
+        val outside = s.phase == Phase.BASELINE
+        val peaks = (town + if (outside) emptyList() else room).map { (hz, snr) -> SdrSweep.Peak(hz, floor + snr, floor, 14_000) }
+        val chart = MutableList(720) { floor - 2 + (it * 7919 % 13) / 4f }
+        for (p in peaks) chart[((p.hz - 24_000_000L) * 719 / 1_742_000_000L).toInt()] = p.db
+        s.editSdr { all ->
+            val r = ReceiverSource.SDR_24M_1_7G
+            val old = all.of(r)
+            all.with(
+                r,
+                if (outside) old.copy(baseline = SdrSweep.merge(old.baseline.orEmpty(), peaks, now), tuner = "R820T")
+                else old.copy(raw = SdrSweep.merge(old.raw, peaks, now), sweeps = old.sweeps + 1, spectrum = chart, lowHz = 24_000_000L, highHz = 1_766_000_000L, tuner = "R820T"),
+            )
+        }
+    }
+
+    override fun stop() {
+        stop = true
+        worker?.join(2_000)
+        worker = null
+    }
+
+    override fun lock(freq: Int?) {
+        state = state.copy(locked = freq != null, freqMhz = freq ?: state.freqMhz)
+    }
+
+    companion object {
+        val CLIENT_NETWORKS = listOf("Demo Office", "Demo Office Guest")
+        val NETWORK = JoinedNetwork("demo1", wifi = true, ssid = "Demo Office", ip = "192.168.50.23", prefix = 24, gateway = "192.168.50.1", mac = "5C:B4:7E:00:33:01")
+
+        /** A made-up scan of the made-up client network. */
+        fun lan(now: Long): LanScan {
+            fun h(n: Int, mac: String, name: String = "", ports: Set<Int> = emptySet(), rtsp: String = "", onvif: String = "") = LanScanner.host(
+                NetworkCheck.Host(
+                    "192.168.50.$n", ports, rtspServer = rtsp, isGateway = n == 1,
+                    onvif = if (onvif.isEmpty()) null else NetworkCheck.OnvifReply(emptyList(), listOf("onvif://www.onvif.org/name/$onvif")),
+                ), mac, name,
+            )
+            return LanScan(
+                NETWORK.label, NETWORK.wifi, NETWORK.iface, NETWORK.ip, NETWORK.prefix, NETWORK.gateway, NETWORK.mac, now, 14,
+                LanScanner.rank(
+                    listOf(
+                        h(1, "3C:62:F0:10:20:2F", ports = setOf(80, 443)), h(12, "5C:B4:7E:00:11:01", "front-desk"), h(14, "74:DA:78:00:11:02", "HP-LASERJET", setOf(80, 443)),
+                        h(17, "F6:E4:52:00:11:03"), h(20, "18:B4:30:00:11:04"), h(31, "24:0A:C4:00:11:06"), h(44, "3C:5C:C4:00:44:10", ports = setOf(80, 554), rtsp = "RTSP", onvif = "Demo%20Camera"),
+                    ),
+                ),
+            )
+        }
+    }
+}

@@ -10,6 +10,9 @@ then produces an unbranded report you can hand to a client.
 
 It is designed to run on a phone that is **never connected to the internet**.
 
+There is also a free [Linux version](linux/README.md) for a Fedora or Debian laptop, which uses the laptop's own
+Wi-Fi in monitor mode.
+
 > **This app is not a complete bug sweep.** Read the [Disclaimer](#disclaimer) before use.
 
 ---
@@ -602,6 +605,7 @@ app/src/main/java/com/redonecollective/sitr/
   radio/             Phone Wi-Fi / Bluetooth / cell / GPS scanning service
   ui/                Compose screens, mode picker, Spectrum screen, view-models
 app/src/test/        Unit tests
+linux/               The Linux app, its installer and its tests
 dist/                Signature catalog baseline (RSI format)
 docs/reference/      Frequency guide PDF, Red One additions, Fieldwatch design notes
 scripts/             build_lookups.py (rebuilds the vendor lookup tables)

@@ -845,7 +845,7 @@ class SitrApp : Application() {
         // The daily subscription check from older versions stays scheduled across an update. Nothing else uses jobs.
         runCatching { getSystemService(JobScheduler::class.java)?.cancelAll() }
         config = ConfigStore(this)
-        RadioDb.init(this)
+        RadioDb.init { assets.open("lookups/radiodb.bin") }
         devices = DeviceStore()
         logs = LogStore(this)
         sits = SitStore(this, scope)
