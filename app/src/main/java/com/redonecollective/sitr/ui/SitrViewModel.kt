@@ -13,8 +13,6 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.redonecollective.sitr.BuildConfig
-import com.redonecollective.sitr.domain.license.Activation
-import com.redonecollective.sitr.data.ActivationManager
 import com.redonecollective.sitr.domain.CalledOutGroup
 import com.redonecollective.sitr.domain.LiveFind
 import com.redonecollective.sitr.domain.LiveSearch
@@ -23,7 +21,6 @@ import com.redonecollective.sitr.radio.TrackerRinger
 import com.redonecollective.sitr.domain.OperatorSummary
 import com.redonecollective.sitr.domain.ExtraAttentionHit
 import com.redonecollective.sitr.domain.FriendlyDevice
-import com.redonecollective.sitr.data.ActivationWorker
 import com.redonecollective.sitr.SitrApp
 import com.redonecollective.sitr.domain.AppUpdate
 import com.redonecollective.sitr.domain.AppUpdateDecision
@@ -1195,71 +1192,6 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     /** External 24 MHz – 1.7 GHz receiver sweep. */
     val sdr = SdrController(viewModelScope, app)
     val net = NetworkCheckController(viewModelScope, app)
-
-    // ---------- yearly activation for the external receivers ----------
-
-    private val activationManager = ActivationManager(app)
-
-    /** What the customer registers on the website, e.g. "K7Q2-9XMA-B4D1R". */
-    val deviceCode: String get() = activationManager.deviceCode
-
-    private val _activation = MutableStateFlow(Activation.Status(Activation.State.NONE))
-    val activation: StateFlow<Activation.Status> = _activation.asStateFlow()
-
-    private val _activationBusy = MutableStateFlow(false)
-    val activationBusy: StateFlow<Boolean> = _activationBusy.asStateFlow()
-
-    private val _activationMessage = MutableStateFlow<String?>(null)
-    val activationMessage: StateFlow<String?> = _activationMessage.asStateFlow()
-
-    init {
-        sdr.allowed = { _activation.value.unlocked }
-        refreshActivation()
-        runCatching { ActivationWorker.schedule(app) }
-    }
-
-    /** Re-checks the stored code against today's date, GPS time and the latest day already seen. */
-    fun refreshActivation() {
-        val status = activationManager.status()
-        _activation.value = status
-        viewModelScope.launch { activationManager.recordSeen(status) }
-    }
-
-    fun activationDayText(day: Int): String = activationManager.dayText(day)
-
-    /** Saves a typed, pasted or scanned code if it is genuine and for this phone. */
-    fun enterActivationCode(code: String) {
-        viewModelScope.launch {
-            val status = activationManager.store(code)
-            if (activationManager.acceptable(status)) {
-                _activation.value = status
-                _activationMessage.value = (if (status.unlocked) "Activated. " else "") + Activation.describe(status, ::activationDayText)
-            } else {
-                _activationMessage.value = Activation.describe(status, ::activationDayText)
-            }
-        }
-    }
-
-    /** Online check-in: asks the website for this phone's current code. */
-    fun checkInOnline() {
-        if (_activationBusy.value) return
-        _activationBusy.value = true
-        _activationMessage.value = "Checking in\u2026"
-        viewModelScope.launch {
-            val result = activationManager.checkIn()
-            _activationBusy.value = false
-            _activationMessage.value = result.message
-            refreshActivation()
-        }
-    }
-
-    fun setAutoCheckIn(on: Boolean) {
-        viewModelScope.launch { activationManager.setAutoCheckIn(on) }
-    }
-
-    fun clearActivationMessage() {
-        _activationMessage.value = null
-    }
 
     private val _mode = MutableStateFlow<OperatingMode?>(null)
 
