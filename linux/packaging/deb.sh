@@ -36,7 +36,7 @@ Homepage: https://redonecollective.com
 Section: net
 Priority: optional
 Installed-Size: $(du -sk "$root" | cut -f1)
-Depends: libc6, zlib1g, iw, iproute2, polkitd, pkexec, python3, xdg-utils, chromium | google-chrome-stable | chromium-browser, rtl-sdr, hackrf, alsa-utils
+Depends: libc6, zlib1g, iw, iproute2, polkitd, pkexec, python3, xdg-utils, chromium | google-chrome-stable | chromium-browser, rtl-sdr, hackrf, alsa-utils, libvulkan1
 Description: Signals in the Room
  Surveys the Wi-Fi, Bluetooth and radio signals around you with this
  computer's own adapters, and makes a report. Captures only receive.
