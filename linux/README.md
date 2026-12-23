@@ -81,7 +81,7 @@ A writing model that runs on the laptop can do two things. It never sets a prior
   the summary is left out until you write or accept it again.
 - **How to check it**, on an item under **To check**, says what the item could be and how to look for it.
 
-To set it up, press **Download** under **Client summary**. It is one 2.6 GB file from Hugging Face. For a laptop that is
+To set it up, press **Download the model** under **Client summary**. It is one 2.6 GB file from Hugging Face. For a laptop that is
 never online, get the file on another computer and copy it to the folder the app shows. The app checks the file
 before using it.
 
