@@ -125,6 +125,20 @@ class SitDiffTest {
     }
 
     @Test
+    fun markedFriendlyHasItsOwnSectionAndCount() {
+        val row = radio("WIFI:AA:AA:AA:AA:AA:01", "lobby").copy(friendly = true)
+        val doc = SitDiff.document(
+            SitDiff.Side(name = "today", ram = false, radios = listOf(row)),
+            SitDiff.Side(name = "week", ram = false, radios = listOf(row)),
+        )
+        assertTrue(doc.sections.none { it.title == "Marked mine" })
+        val body = doc.sections.single { it.title == "Marked friendly" }.body
+        assertTrue(body.contains("lobby  both"))
+        assertTrue(body.contains(FriendlyCopy.LINE))
+        assertTrue(doc.takeaway.endsWith("· 1 marked friendly."))
+    }
+
+    @Test
     fun ramCapNoteWhenThisSitIsLastFifteen() {
         val thisSit = SitDiff.Side(
             name = "Last 15 minutes",

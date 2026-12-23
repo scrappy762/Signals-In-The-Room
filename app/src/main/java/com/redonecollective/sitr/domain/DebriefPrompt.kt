@@ -27,6 +27,7 @@ object DebriefPrompt {
         observerNotes: Map<String, String> = emptyMap(),
         bookmarkedKeys: Set<String> = emptySet(),
         mineKeys: Set<String> = emptySet(),
+        friendlyKeys: Set<String> = emptySet(),
         floods: List<FloodBurst> = emptyList(),
         gnss: List<GnssMark> = emptyList(),
         placeRecords: List<PlaceMemory.Record> = emptyList(),
@@ -64,7 +65,7 @@ object DebriefPrompt {
             d.attentionNotes(fleets).map { (sig, note) -> Triple(d, sig, note) }
         }
         val finders = in15.filter {
-            it.key !in mineKeys && TrackerMatch.kind(it, names) == TrackerMatch.Kind.FINDER
+            it.key !in mineKeys && it.key !in friendlyKeys && TrackerMatch.kind(it, names) == TrackerMatch.Kind.FINDER
         }
         val sigFamilies = signed.groupBy { d ->
             d.fleetIds.joinToString("+") { names[it] ?: it }
@@ -73,7 +74,7 @@ object DebriefPrompt {
         val wifiRssi = wifi.map { it.rssi }
         val onboard = DebriefReport.build(
             devices, fleets, settings, operatorPath, now, places, win,
-            customNames, observerNotes, bookmarkedKeys, mineKeys = mineKeys,
+            customNames, observerNotes, bookmarkedKeys, mineKeys = mineKeys, friendlyKeys = friendlyKeys,
             floods = floods,
             gnss = gnss,
             placeRecords = placeRecords,
@@ -107,6 +108,7 @@ object DebriefPrompt {
             appendLine("- Do not claim a tracker is following unless the onboard GPS co-travel section supports it. A radio with you the whole sweep is not automatically yours — it may be planted. Do not dismiss it. Do not invent a tail the onboard test did not flag. Do not treat a retail beacon as a Find My tail.")
             appendLine("- Seen at more than one place, when that section is present, means this phone heard that stable address at those stops in the last 7 days. The coordinates are where this phone was. A street is the system geocoder when Online place names is on. It is not the co-travel test. A radio heard the whole way is left out of that section.")
             appendLine("- A radio marked mine was claimed by the operator. Do not treat it as an unexplained follower.")
+            appendLine("- A radio marked friendly belongs to someone else. The operator reviewed it and expected it here. That is the operator's judgment, not a technical test. Do not treat it as an unexplained follower.")
             appendLine("- A flood note is a burst of new addresses, not a follower.")
             appendLine("- A decoded live value on a tracking row is catalog text for that advertisement. Quote the catalog sentence when the onboard report includes one. Do not stitch that value onto a different MAC.")
             appendLine("- An aircraft block and an amber track are positions the radio advertised. Trails with the same UAS id are one aircraft. They are not this phone's GPS and they are not a finding that the aircraft followed the operator.")
@@ -117,7 +119,7 @@ object DebriefPrompt {
             appendLine("Write complete sentences. Headings as below. Short bullets only for Extra attention and tracking rows from the working table. No markdown tables. No code fences. No dump of the onboard inventories.")
             appendLine()
             appendLine("1. **Disclaimer** — Repeat the experimental-use disclaimer first.")
-            appendLine("2. **What the onboard Debrief already established** — 3–5 sentences. Counts, distance, tracking callouts, Extra attention hits, Observer notes if any, Marked mine if any, Flood if any. Do not reprint inventories.")
+            appendLine("2. **What the onboard Debrief already established** — 3–5 sentences. Counts, distance, tracking callouts, Extra attention hits, Observer notes if any, Marked mine if any, Marked friendly if any, Flood if any. Do not reprint inventories.")
             appendLine("3. **What the numbers add** — 5- vs 15-minute counts, RSSI bands, RAND BLE percent, arrivals per minute, persistent vs gone, signature-family mix. Say street vs dwelling vs retail vs vehicle, and 5-minute vs 15-minute change (denser, quieter, stable). Confidence. If GPS ran, path length/span from the working table — do not pin a radio to a stay.")
             appendLine("4. **Extra attention and tracking callouts** — Full identifiers from the working table (complete MAC, name, RSSI min/max, signatures, dwell). Stress-test onboard Possible trackers with you / Possible tail / Retail beacons / Wearables. Agree, qualify, or say the data are too thin. Pattern match, not identity. If none, say none.")
             appendLine("5. **What another sweep or Hunt would shrink** — Concrete in-app next steps only (Hunt on one Extra attention row, a longer GPS path, Compare sweeps, Filters). No safety advice. No “call the police.”")
@@ -177,6 +179,7 @@ object DebriefPrompt {
                 extraHits.forEach { (d, sig, note) ->
                     append("- ").append(row(d, names, now, windowStart, customNames, observerNotes))
                     if (d.key in mineKeys) append("  Marked mine")
+                    if (d.key in friendlyKeys) append("  ${FriendlyCopy.LABEL}")
                     append(" | ").append(sig).append(": ").append(note)
                     appendLine()
                 }

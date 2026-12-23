@@ -201,7 +201,7 @@ fun LiveScanBar(state: SitrUi, vm: SitrViewModel) {
             val hidden = state.filter.hideMine
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${state.friendlyNow} friendly " + if (hidden) "hidden" else "shown",
+                    "${state.friendlyNow} mine or friendly " + if (hidden) "hidden" else "shown",
                     style = MaterialTheme.typography.labelSmall,
                     color = muted,
                     modifier = Modifier.weight(1f),

@@ -15,6 +15,7 @@ object DeviceDetailPrompt {
         signatureNotes: List<Pair<String, String>> = emptyList(),
         fleets: List<Fleet> = emptyList(),
         mine: Boolean = false,
+        friendly: Boolean = false,
         placeLines: List<String> = emptyList(),
         demo: Boolean = false,
         phoneLat: Double? = null,
@@ -64,7 +65,7 @@ object DeviceDetailPrompt {
             appendLine()
             append(
                 DeviceDetailText.build(
-                    device, signatureNames, now, attentionNotes, signatureNotes, fleets, mine, placeLines,
+                    device, signatureNames, now, attentionNotes, signatureNotes, fleets, mine, friendly, placeLines,
                     demo, phoneLat, phoneLon,
                 ).trimEnd(),
             )

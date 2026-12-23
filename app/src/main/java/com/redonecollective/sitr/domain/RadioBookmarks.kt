@@ -49,6 +49,16 @@ object RadioBookmarks {
             if (row.mine) key else null
         }.toSet()
 
+    /** Device keys marked friendly: not the operator's, but reviewed and expected. */
+    fun friendlyKeys(watchlist: List<WatchTarget>): Set<String> =
+        watchlist.mapNotNull { row ->
+            val key = row.deviceKey ?: return@mapNotNull null
+            if (row.friendly) key else null
+        }.toSet()
+
+    /** Mine and friendly together. Neither one alerts, and Live leaves both out. */
+    fun knownKeys(watchlist: List<WatchTarget>): Set<String> = mineKeys(watchlist) + friendlyKeys(watchlist)
+
     /** Device keys muted. Fleet rows are not included. Mine is separate. */
     fun muteKeys(watchlist: List<WatchTarget>): Set<String> =
         watchlist.mapNotNull { row ->
@@ -69,8 +79,10 @@ object RadioBookmarks {
     /**
      * Path-list note for a radio that is already plotted.
      * Mine does not add a dot. A bookmark still gates the observer caption.
+     * A friendly radio gets the standard line, not the operator's note.
      */
-    fun pathNote(bookmarked: Boolean, observerNotes: String, mine: Boolean): String {
+    fun pathNote(bookmarked: Boolean, observerNotes: String, mine: Boolean, friendly: Boolean = false): String {
+        if (friendly) return FriendlyCopy.LINE
         val obs = if (bookmarked) observerNotes.trim() else ""
         return when {
             obs.isNotEmpty() && mine -> "$obs\nMarked mine"
@@ -154,6 +166,7 @@ object RadioBookmarks {
     /**
      * Mine on a new row writes the suggested name and leaves Alert off.
      * An existing name is kept. A blank name is filled. Turning Mine off keeps the name.
+     * Turning it on takes Friendly off.
      */
     fun setMine(
         watchlist: List<WatchTarget>,
@@ -180,7 +193,7 @@ object RadioBookmarks {
         val row = watchlist[i]
         val label = if (row.label.trim().isEmpty()) clip(suggestLabel) else row.label
         return watchlist.mapIndexed { idx, it ->
-            if (idx == i) it.copy(label = label, mine = true) else it
+            if (idx == i) it.copy(label = label, mine = true, friendly = false) else it
         }
     }
 
@@ -193,6 +206,43 @@ object RadioBookmarks {
             if (key.startsWith("BLE:")) "unnamed LE" else mac.takeLast(8)
         }
         return setMine(watchlist, key, on, suggest)
+    }
+
+    /** Same row rules as [setMine]. Turning Friendly on takes Mine off. */
+    fun setFriendly(
+        watchlist: List<WatchTarget>,
+        deviceKey: String,
+        on: Boolean,
+        suggestLabel: String,
+    ): List<WatchTarget> {
+        val i = watchlist.indexOfFirst { it.deviceKey == deviceKey }
+        if (!on) {
+            if (i < 0) return watchlist
+            return watchlist.mapIndexed { idx, row ->
+                if (idx == i) row.copy(friendly = false) else row
+            }
+        }
+        if (i < 0) {
+            return watchlist + WatchTarget(
+                id = UUID.randomUUID().toString(),
+                deviceKey = deviceKey,
+                label = clip(suggestLabel),
+                alert = false,
+                friendly = true,
+            )
+        }
+        val row = watchlist[i]
+        val label = if (row.label.trim().isEmpty()) clip(suggestLabel) else row.label
+        return watchlist.mapIndexed { idx, it ->
+            if (idx == i) it.copy(label = label, friendly = true, mine = false) else it
+        }
+    }
+
+    /** Named-radios row. A blank label is filled from the key when Friendly turns on. */
+    fun setFriendlyOnRow(watchlist: List<WatchTarget>, id: String, on: Boolean): List<WatchTarget> {
+        val row = watchlist.firstOrNull { it.id == id && it.deviceKey != null } ?: return watchlist
+        val key = row.deviceKey ?: return watchlist
+        return setFriendly(watchlist, key, on, blankLabel(row, key))
     }
 
     /**

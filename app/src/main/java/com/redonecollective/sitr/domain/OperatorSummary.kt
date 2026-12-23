@@ -52,6 +52,8 @@ object OperatorSummary {
         val net: NetInput?,
         /** Receiver choices that were available but not used in this sweep. */
         val notUsed: List<String> = emptyList(),
+        /** Devices marked friendly that were heard in the sweep. */
+        val friendly: List<FriendlyDevice> = emptyList(),
     )
 
     enum class Family(val cap: Int) { SDR(50), NETWORK(45), SIGNATURE(30), OTHER(100) }
@@ -81,6 +83,8 @@ object OperatorSummary {
         val clientSources: List<String> = sources,
         /** Client wording of [notUsed]. */
         val clientNotUsed: List<String> = notUsed,
+        /** Devices the operator marked friendly, one line each. [FriendlyCopy.CLIENT_NOTE] goes with them. */
+        val friendly: List<String> = emptyList(),
     )
 
     const val CAVEAT =
@@ -123,6 +127,22 @@ object OperatorSummary {
     }
 
     private const val MAX_REASONS = 6
+    private const val MAX_FRIENDLY = 12
+
+    /** One line per name. A device that changed its address is one line with a count. */
+    private fun friendlyLines(devices: List<FriendlyDevice>): List<String> {
+        val groups = devices.groupBy { it.name to it.kind }.entries
+            .sortedWith(compareByDescending<Map.Entry<Pair<String, RadioKind>, List<FriendlyDevice>>> { e -> e.value.any { it.signatures.isNotEmpty() } }
+                .thenBy { it.key.first.lowercase() })
+        val lines = groups.take(MAX_FRIENDLY).map { (key, rows) ->
+            val radio = if (key.second == RadioKind.WIFI) "Wi-Fi" else "Bluetooth"
+            val count = if (rows.size > 1) ", ${rows.size} addresses" else ""
+            val matched = rows.flatMap { it.signatures }.distinct()
+            "${key.first} ($radio$count)" + if (matched.isEmpty()) "" else ". Matches ${matched.joinToString(", ")}"
+        }
+        val more = groups.size - lines.size
+        return if (more > 0) lines + "$more more, listed in the full report" else lines
+    }
 
     fun compute(inp: Inputs): Result {
         val reasons = ArrayList<Reason>()
@@ -178,7 +198,8 @@ object OperatorSummary {
         }
 
         // Phone radios: known surveillance and tracking signatures.
-        inp.attention.distinctBy { it.signature + "|" + it.radioLabel }.forEachIndexed { i, hit ->
+        // A friendly device is listed on its own with what it matched, and does not raise the level.
+        inp.attention.filterNot { it.friendly }.distinctBy { it.signature + "|" + it.radioLabel }.forEachIndexed { i, hit ->
             reasons += Reason(
                 if (i == 0) 20 else 5,
                 "Matches “${hit.signature}”: ${hit.radioLabel}",
@@ -274,6 +295,7 @@ object OperatorSummary {
             clientCaveat = CLIENT_CAVEAT,
             clientSources = clientSources,
             clientNotUsed = inp.notUsed.map(::plainNotUsed),
+            friendly = friendlyLines(inp.friendly),
         )
     }
 
@@ -289,6 +311,12 @@ object OperatorSummary {
         append("What we found:\n")
         if (r.reasons.isEmpty()) append("  \u2022 Nothing that stood out. No findings from these receivers.\n")
         else r.reasons.forEach { append("  \u2022 ").append(it.plain).append('\n') }
+        if (r.friendly.isNotEmpty()) {
+            append('\n')
+            append("Devices marked friendly:\n")
+            r.friendly.forEach { append("  \u2022 ").append(it).append('\n') }
+            append("  ").append(FriendlyCopy.CLIENT_NOTE).append('\n')
+        }
         append('\n')
         append("What we recommend: ").append(r.clientNextStep).append('\n')
         append('\n')

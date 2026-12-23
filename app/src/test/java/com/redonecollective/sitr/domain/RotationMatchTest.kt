@@ -233,11 +233,13 @@ class RotationMatchTest {
         assertEquals(2, saved.radios.size)
 
         val devices = saved.radios.map { it.toSighting() }
-        val body = Rotations.reportBody(saved.rotations, devices, mineKeys = saved.friendly, notes = saved.notes)
+        val body = Rotations.reportBody(saved.rotations, devices, friendlyKeys = saved.friendly, notes = saved.notes)
         assertNotNull(body)
         assertTrue(body!!.contains("$phoneA → $phoneB"))
         assertTrue(body.contains("likely friendly"))
-        assertTrue(body.contains("Note: Lobby phone"))
+        assertFalse(body.contains("Lobby phone"))
+        val unmarked = Rotations.reportBody(saved.rotations, devices, notes = saved.notes)
+        assertTrue(unmarked!!.contains("Note: Lobby phone"))
         assertNull(Rotations.reportBody(emptyList(), devices))
         val report = DebriefReport.build(
             devices, emptyList(), AppSettings(), emptyList(), now = 20 * minute,
