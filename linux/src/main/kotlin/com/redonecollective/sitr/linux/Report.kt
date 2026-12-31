@@ -386,7 +386,15 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
         private val BROWSERS = listOf("chromium-browser", "chromium", "google-chrome", "google-chrome-stable", "microsoft-edge", "brave-browser")
         /** Keeps the browser from contacting its maker, since this app should never use the network. */
         val QUIET = listOf("--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-sync", "--no-pings")
-        fun browser(): String? = BROWSERS.firstNotNullOfOrNull { Hardware.onPath(it) }
+        /** A Snap browser comes last, since it is kept out of hidden folders and /tmp. */
+        fun browser(): String? = BROWSERS.flatMap { Hardware.allOnPath(it) }.let { all -> all.firstOrNull { snapFolder(it) == null } ?: all.firstOrNull() }
+
+        /** The folder a Snap browser may write to, or null for a browser that is not one. Ubuntu's chromium-browser is a script that starts the Snap. */
+        fun snapFolder(exe: String): File? {
+            val file = File(exe)
+            val snap = exe.startsWith("/snap/") || file.canonicalFile.name == "snap" || (file.length() < 20_000 && "/snap/bin/" in runCatching { file.readText() }.getOrDefault(""))
+            return if (snap) File(System.getProperty("user.home"), "snap/chromium/common").apply { mkdirs() } else null
+        }
 
         /** Writes the report and its data into [dir]. The PDF needs a Chromium-type browser; without one only the web page is written. */
         fun write(job: Job, dir: File): File {
@@ -396,15 +404,19 @@ class Report(private val job: Job, private val zone: ZoneId = ZoneId.systemDefau
             for ((name, text) in report.files()) File(dir, name).writeText(text)
             val exe = browser() ?: return html
             val pdf = File(dir, "report.pdf").apply { delete() }
-            val profile = java.nio.file.Files.createTempDirectory("sitr-print").toFile()
+            val snap = snapFolder(exe)
+            val work = (if (snap == null) java.nio.file.Files.createTempDirectory("sitr-print") else java.nio.file.Files.createTempDirectory(snap.toPath(), "sitr-print")).toFile()
+            val page = if (snap == null) html else html.copyTo(File(work, "report.html"))
+            val printed = if (snap == null) pdf else File(work, "report.pdf")
             try {
                 val p = ProcessBuilder(
-                    listOf(exe, "--headless", "--disable-gpu", "--disable-extensions") + QUIET + listOf("--user-data-dir=$profile", "--no-pdf-header-footer", "--print-to-pdf=$pdf") +
-                        (if (System.getProperty("user.name") == "root") listOf("--no-sandbox") else emptyList()) + html.toURI().toString(),
+                    listOf(exe, "--headless", "--disable-gpu", "--disable-extensions") + QUIET + listOf("--user-data-dir=$work/profile", "--no-pdf-header-footer", "--print-to-pdf=$printed") +
+                        (if (System.getProperty("user.name") == "root") listOf("--no-sandbox") else emptyList()) + page.toURI().toString(),
                 ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
                 if (!p.waitFor(90, TimeUnit.SECONDS)) p.destroyForcibly()
+                if (printed != pdf && printed.length() > 0) printed.copyTo(pdf)
             } finally {
-                profile.deleteRecursively()
+                work.deleteRecursively()
             }
             return if (pdf.length() > 0) pdf else html
         }
