@@ -22,8 +22,10 @@ data class Hardware(val wifi: List<String>, val bluetooth: List<Int>, val rtlTcp
             return Hardware(net, bt, onPath("rtl_tcp") != null, onPath("hackrf_sweep") != null)
         }
 
-        fun onPath(name: String): String? = (System.getenv("PATH").orEmpty().split(':') + listOf("/usr/bin", "/usr/local/bin", "/usr/sbin"))
-            .map { File(it, name) }.firstOrNull { it.canExecute() && it.isFile }?.path
+        fun onPath(name: String): String? = allOnPath(name).firstOrNull()
+
+        fun allOnPath(name: String): List<String> = (System.getenv("PATH").orEmpty().split(':') + listOf("/usr/bin", "/usr/local/bin", "/usr/sbin"))
+            .map { File(it, name) }.filter { it.canExecute() && it.isFile }.map { it.path }
     }
 }
 

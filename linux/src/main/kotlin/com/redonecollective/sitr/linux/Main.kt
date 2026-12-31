@@ -33,7 +33,10 @@ fun main(args: Array<String>) {
     }
     if (lock == null) {
         // Already running: bring up another window on it.
-        window(door)
+        val left = door.takeIf { it.isFile }?.readText().orEmpty()
+        if ("--no-window" in args) println(Running.address(left) ?: "SITR is already running, but its address was not found.")
+        // A busy copy from before one-time links has only the file to offer.
+        else window(Running.link(left) ?: door.toURI().toString().replace("file:/", "file:///"))
         return
     }
     loadLookups()
@@ -43,14 +46,15 @@ fun main(args: Array<String>) {
     val done = CountDownLatch(1)
     val server = Server(app) { done.countDown() }
     server.start()
-    // The address holds the key. In a private file, it does not show up in the list of running commands.
+    // How the next start finds this copy. The address holds the key, so the file is private. No browser is sent here:
+    // one from a Snap or Flatpak may not read hidden folders.
     door.writeText("<!DOCTYPE html><meta charset=\"utf-8\"><meta http-equiv=\"refresh\" content=\"0;url=${server.url}\"><title>SITR</title>")
     runCatching { java.nio.file.Files.setPosixFilePermissions(door.toPath(), java.nio.file.attribute.PosixFilePermissions.fromString("rw-------")) }
     Runtime.getRuntime().addShutdownHook(Thread { app.shutdown() })
     if ("--no-window" in args) println(server.url)
     else {
         val opened = System.nanoTime()
-        val shown = window(door)
+        val shown = window(server.link())
         Thread({
             shown?.waitFor()
             // A browser that was already open takes the window over and this process ends at once. Then, as with a
@@ -65,22 +69,33 @@ fun main(args: Array<String>) {
 
 /** The copy of the app that is already running, reached through the address it left in its private file. */
 object Running {
-    /** Asks a copy from before an update to close, so the new version opens. One in the middle of a capture or scan is left alone. */
-    fun retire(door: String, version: String): Boolean = runCatching {
-        val (base, key) = Regex("(http://127\\.0\\.0\\.1:\\d+)/#([0-9a-f]+)").find(door)!!.destructured
-        fun call(path: String, post: Boolean = false): String = (URI("$base/api/$path").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection).run {
+    private val ADDRESS = Regex("(http://127\\.0\\.0\\.1:\\d+)/#([0-9a-f]+)")
+
+    fun address(door: String): String? = ADDRESS.find(door)?.value
+
+    /** A fresh one-time link into the running copy, or null when it is too old to make one. */
+    fun link(door: String): String? = runCatching { Caller(door).call("link", post = true).takeIf { it.startsWith("http://127.0.0.1:") } }.getOrNull()
+
+    private class Caller(door: String) {
+        private val parts = ADDRESS.find(door)!!.destructured
+        fun call(path: String, post: Boolean = false): String = (URI("${parts.component1()}/api/$path").toURL().openConnection(Proxy.NO_PROXY) as HttpURLConnection).run {
             connectTimeout = 2_000
             readTimeout = 5_000
-            setRequestProperty("X-Sitr-Key", key)
+            setRequestProperty("X-Sitr-Key", parts.component2())
             if (post) { requestMethod = "POST"; doOutput = true; outputStream.close() }
             inputStream.use { it.readBytes().decodeToString() }
         }
-        if (Json.parseToJsonElement(call("jobs")).jsonObject["version"]?.jsonPrimitive?.content == version) return false
-        val state = Json.parseToJsonElement(call("state")).jsonObject
+    }
+
+    /** Asks a copy from before an update to close, so the new version opens. One in the middle of a capture or scan is left alone. */
+    fun retire(door: String, version: String): Boolean = runCatching {
+        val copy = Caller(door)
+        if (Json.parseToJsonElement(copy.call("jobs")).jsonObject["version"]?.jsonPrimitive?.content == version) return false
+        val state = Json.parseToJsonElement(copy.call("state")).jsonObject
         fun on(part: String) = state[part]?.jsonObject?.get("running")?.jsonPrimitive?.booleanOrNull == true
         val busy = state["capturing"]?.jsonPrimitive?.booleanOrNull == true || on("lan") || on("sound") || on("locate")
         if (busy) return false
-        call("quit", post = true)
+        copy.call("quit", post = true)
         true
     }.getOrDefault(false)
 }
@@ -91,11 +106,10 @@ fun loadLookups() = RadioDb.init { App::class.java.getResourceAsStream("/lookups
  * Opens the app in its own window when a Chromium-type browser is installed. The returned process ends with that
  * window. Otherwise it opens a tab in the default browser, and the Quit button ends the app.
  */
-private fun window(door: File): Process? {
-    val url = door.toURI().toString().replace("file:/", "file:///")
+private fun window(url: String): Process? {
     val exe = Report.browser()
     if (exe != null) {
-        val profile = File(System.getProperty("user.home"), ".cache/sitr-window")
+        val profile = Report.snapFolder(exe)?.let { File(it, "sitr-window") } ?: File(System.getProperty("user.home"), ".cache/sitr-window")
         return ProcessBuilder(listOf(exe, "--app=$url", "--user-data-dir=$profile", "--class=sitr", "--window-size=1320,860") + Report.QUIET)
             .redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
     }

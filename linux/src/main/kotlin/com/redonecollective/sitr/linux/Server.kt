@@ -15,6 +15,7 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
 /**
@@ -22,7 +23,9 @@ import java.util.concurrent.Executors
  * at startup, so other users and web pages open in a browser cannot reach it.
  */
 class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit = {}) {
-    private val key: String = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+    private val key = secret()
+    /** One-time codes that open the window, and when each runs out. */
+    private val codes = ConcurrentHashMap<String, Long>()
     private val http = HttpServer.create(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), 0)
     private val host = "127.0.0.1:${http.address.port}"
     @Volatile private var lastAsked = System.nanoTime()
@@ -31,6 +34,16 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
     val quietSeconds: Long get() = (System.nanoTime() - lastAsked) / 1_000_000_000L
     val url: String get() = "http://$host/#$key"
 
+    /**
+     * An address to hand to a browser. Other users can see it in the list of running commands, so it does not hold the
+     * key: it works once, for two minutes, and only for a browser run by the user who started the app.
+     */
+    fun link(): String {
+        val now = System.nanoTime()
+        codes.values.removeIf { it - now < 0 }
+        return "http://$host/open/" + secret().also { codes[it] = now + 120_000_000_000L }
+    }
+
     fun start() {
         http.executor = Executors.newFixedThreadPool(6) { r -> Thread(r, "http").apply { isDaemon = true } }
         http.createContext("/", ::handle)
@@ -38,6 +51,18 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
     }
 
     fun stop() = http.stop(0)
+
+    private fun secret() = ByteArray(24).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+
+    private fun open(x: HttpExchange, code: String) {
+        val mine = Peer.uid(x.remoteAddress.port, x.localAddress.port).let { it != null && it == Peer.own }
+        val until = if (mine && x.requestMethod == "GET") codes.remove(code) else null
+        if (until == null || until - System.nanoTime() < 0) {
+            return send(x, 403, "text/plain; charset=utf-8", "This link no longer works. Open Signals in the Room again from your applications.".toByteArray())
+        }
+        x.responseHeaders.set("Location", "/#$key")
+        send(x, 303, "text/plain", ByteArray(0))
+    }
 
     private fun handle(x: HttpExchange) {
         try {
@@ -50,6 +75,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 lastAsked = System.nanoTime()
             }
             when {
+                path.startsWith("/open/") -> open(x, path.removePrefix("/open/"))
                 path.startsWith("/api/") -> api(x, path.removePrefix("/api/"))
                 path.startsWith("/report/") -> report(x, path.removePrefix("/report/"))
                 else -> static(x, if (path == "/") "index.html" else path.removePrefix("/"))
@@ -128,6 +154,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
             "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
+            "link" -> return send(x, 200, "text/plain", link().toByteArray())
             "quit" -> {
                 send(x, 200, "text/plain", "ok".toByteArray())
                 return onQuit()
@@ -173,4 +200,22 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
         x.sendResponseHeaders(code, if (body.isEmpty()) -1 else body.size.toLong())
         if (body.isNotEmpty()) x.responseBody.write(body)
     }
+}
+
+/** Which user is at the other end of a connection from this laptop, from the kernel's own table. */
+object Peer {
+    val own: Int? = runCatching { java.nio.file.Files.getAttribute(java.nio.file.Path.of("/proc/self"), "unix:uid") as Int }.getOrNull()
+
+    fun uid(from: Int, to: Int): Int? = listOf("/proc/net/tcp", "/proc/net/tcp6").firstNotNullOfOrNull { table ->
+        runCatching { File(table).readLines() }.getOrDefault(emptyList()).firstNotNullOfOrNull { find(it, from, to) }
+    }
+
+    /** Columns: number, local address:port, remote address:port, state, queues, timer, retries, user. Ports are in hex. */
+    fun find(line: String, from: Int, to: Int): Int? {
+        val f = line.trim().split(Regex("\\s+"))
+        if (f.size < 8 || port(f[1]) != from || port(f[2]) != to) return null
+        return f[7].toIntOrNull()
+    }
+
+    private fun port(address: String) = address.substringAfterLast(':', "").toIntOrNull(16)
 }
