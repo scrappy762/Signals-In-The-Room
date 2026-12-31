@@ -99,6 +99,51 @@ class AppTest {
         Json.parseToJsonElement(ask(port, "/api/state", here, "X-Sitr-Key: $key").substringAfter("\r\n\r\n"))
     }
 
+    @Test fun `a link opens the window once and does not hold the key`() {
+        val s = Server(App(JobStore(File(dir, "jobs")), emptyList())).also { server = it; it.start() }
+        val port = s.url.substringAfter("127.0.0.1:").substringBefore("/").toInt()
+        val key = s.url.substringAfter("#")
+        val here = "127.0.0.1:$port"
+        val link = s.link()
+        assertFalse(key in link)
+        val path = link.substringAfter(here)
+        assertTrue("403" in ask(port, "/open/", here).lines()[0])
+        assertTrue("403" in ask(port, "/open/wrong", here).lines()[0])
+        assertTrue("403" in ask(port, path, "evil.example:$port").lines()[0])
+        val first = ask(port, path, here)
+        assertTrue("303" in first.lines()[0] && "Location: /#$key" in first)
+        val again = ask(port, path, here)
+        assertTrue("403" in again.lines()[0] && key !in again)
+        // A second start asks the running copy for its own link. Without the key there is none.
+        assertTrue("403" in ask(port, "/api/link", here).lines()[0])
+        val second = Running.link("url=${s.url}\">")!!
+        assertNotEquals(link, second)
+        assertTrue("303" in ask(port, second.substringAfter(here), here).lines()[0])
+        assertEquals(s.url, Running.address("url=${s.url}\">"))
+        assertEquals(null, Running.link(""))
+    }
+
+    @Test fun `the other end of a connection is matched to its user`() {
+        val row = "   3: 0100007F:C350 0100007F:1F90 01 00000000:00000000 00:00000000 00000000  1001        0 12345 1 0000000000000000"
+        assertEquals(1001, Peer.find(row, 0xC350, 0x1F90))
+        // The app's own end of the same connection, and the table's heading, are not the browser.
+        assertEquals(null, Peer.find(row, 0x1F90, 0xC350))
+        assertEquals(null, Peer.find("  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode", 0xC350, 0x1F90))
+    }
+
+    @Test fun `a Snap browser is recognised`() {
+        val stub = File(dir, "chromium-browser").apply { writeText("#!/bin/sh\nexec /snap/bin/chromium \"${'$'}@\"\n") }
+        val plain = File(dir, "chromium").apply { writeText("#!/bin/sh\nexec /usr/lib/chromium/chromium \"${'$'}@\"\n") }
+        val home = System.getProperty("user.home")
+        System.setProperty("user.home", dir.path)
+        try {
+            assertEquals(File(dir, "snap/chromium/common"), Report.snapFolder(stub.path))
+            assertEquals(null, Report.snapFolder(plain.path))
+        } finally {
+            System.setProperty("user.home", home)
+        }
+    }
+
     @Test fun `an update closes the old copy unless it is busy`() {
         val quit = java.util.concurrent.CountDownLatch(1)
         val app = App(JobStore(File(dir, "jobs")), helper())
