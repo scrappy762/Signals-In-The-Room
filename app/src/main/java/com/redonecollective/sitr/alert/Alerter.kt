@@ -44,7 +44,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
-class Alerter(private val context: Context) {
+/**
+ * Alerts show on screen and in the notification shade whenever they are on. They beep, speak and
+ * vibrate only while [soundsAllowed]. Hunt ticks and the test alert are the operator's own doing
+ * and always sound.
+ */
+class Alerter(private val context: Context, private val soundsAllowed: () -> Boolean) {
     private val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
     private val announced = HashSet<String>()
     private val main = Handler(Looper.getMainLooper())
@@ -76,6 +81,11 @@ class Alerter(private val context: Context) {
         releaseFocus()
         if (retry != null && ttsSpeakTries < 2) speakClassName(retry)
     }
+    /** When sounds were last allowed. A radio already on the air then still gets its first alert. */
+    @Volatile
+    private var soundsSince = 0L
+    @Volatile
+    private var startOver = false
     private val _flashes = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val flashes: SharedFlow<String> = _flashes.asSharedFlow()
 
@@ -203,11 +213,11 @@ class Alerter(private val context: Context) {
     ) {
         if (speakClass) {
             prepareVoice()
-            queueVoice(testWatchPhrase(voiceWhat), afterBeep = beepOn)
+            queueVoice(testWatchPhrase(voiceWhat), afterBeep = beepOn, asked = true)
         }
         if (beepOn) {
-            beep(holdFocus = !speakClass)
-            vibrate()
+            beep(holdFocus = !speakClass, asked = true)
+            vibrate(asked = true)
         }
     }
 
@@ -463,8 +473,10 @@ class Alerter(private val context: Context) {
                 .setContentIntent(pending)
                 .build()
             manager.notify(FLOCK_NOTE_ID, note)
-            flockPulse()
-            speakOver(text)
+            if (soundsAllowed()) {
+                flockPulse()
+                speakOver(text)
+            }
         }
     }
 
@@ -514,7 +526,7 @@ class Alerter(private val context: Context) {
             }
             if (beepOn) pip = true
         }
-        if (marks.isEmpty()) return marks
+        if (marks.isEmpty() || !soundsAllowed()) return marks
         if (pip) main.post { playQuietPip() }
         if (pulse) main.post { vibrateOnce() }
         val say = phrase
@@ -532,6 +544,12 @@ class Alerter(private val context: Context) {
     fun huntTick(beepOn: Boolean, vibrateOn: Boolean) {
         if (vibrateOn) main.post { huntPulse() }
         if (beepOn) main.post { playHuntClick() }
+    }
+
+    /** A Mobile Survey began. What was announced in silence before it is announced again. */
+    fun soundsStarted() {
+        startOver = true
+        soundsSince = System.currentTimeMillis()
     }
 
     fun forgetAnnounced() {
@@ -556,6 +574,10 @@ class Alerter(private val context: Context) {
         val now = System.currentTimeMillis()
         val onAir = devices.filter { !it.gone }
         val liveKeys = onAir.map { it.key }.toSet()
+        if (startOver) {
+            startOver = false
+            announced.clear()
+        }
         announced.removeAll { token -> token.substringAfter('\t') !in liveKeys }
         val fleetNames = fleets.associateBy { it.id }
         val mineKeys = RadioBookmarks.knownKeys(watchlist)
@@ -605,7 +627,8 @@ class Alerter(private val context: Context) {
         if (voicePhrase != null && !beepFired) queueVoice(voicePhrase, afterBeep = false)
     }
 
-    private fun queueVoice(text: String, afterBeep: Boolean) {
+    private fun queueVoice(text: String, afterBeep: Boolean, asked: Boolean = false) {
+        if (!asked && !soundsAllowed()) return
         val phrase = text.trim()
         if (phrase.isEmpty()) return
         if (afterBeep) {
@@ -616,7 +639,7 @@ class Alerter(private val context: Context) {
     }
 
     private fun isNewAppearance(device: Sighting, now: Long): Boolean {
-        if (now - device.firstSeen <= NEW_WINDOW_MS) return true
+        if (now - device.firstSeen <= NEW_WINDOW_MS || now - soundsSince <= NEW_WINDOW_MS) return true
         val spanStart = device.presence.lastOrNull()?.start ?: device.firstSeen
         return now - spanStart <= NEW_WINDOW_MS
     }
@@ -650,7 +673,8 @@ class Alerter(private val context: Context) {
         manager.notify(device.key.hashCode() and 0x7FFFFFFF, note)
     }
 
-    private fun beep(holdFocus: Boolean = true) {
+    private fun beep(holdFocus: Boolean = true, asked: Boolean = false) {
+        if (!asked && !soundsAllowed()) return
         val token = beepToken + 1
         beepToken = token
         main.post { playSynthBeep(holdFocus, token) }
@@ -1051,7 +1075,8 @@ class Alerter(private val context: Context) {
         }
     }
 
-    private fun vibrate() {
+    private fun vibrate(asked: Boolean = false) {
+        if (!asked && !soundsAllowed()) return
         val vibrator = if (Build.VERSION.SDK_INT >= 31) {
             val vm = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
             vm.defaultVibrator

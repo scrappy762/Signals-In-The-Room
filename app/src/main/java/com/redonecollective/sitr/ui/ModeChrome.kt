@@ -1,23 +1,12 @@
 package com.redonecollective.sitr.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -40,123 +29,11 @@ import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.redonecollective.sitr.domain.MacUtil
-import com.redonecollective.sitr.domain.OperatingMode
 import com.redonecollective.sitr.domain.Rotations
 import com.redonecollective.sitr.domain.SitSummary
-import com.redonecollective.sitr.ui.theme.BrandBlue
-
-private data class ModeCard(
-    val mode: OperatingMode,
-    val subtitle: String,
-    val points: List<String>,
-)
-
-private val modeCards = listOf(
-    ModeCard(
-        OperatingMode.STATIC,
-        "One room or site",
-        listOf(
-            "Strength list and Hunt, strongest signal first",
-            "Optional baseline outside or in the hallway, then the room",
-            "Compare the room to the baseline for the client report",
-        ),
-    ),
-    ModeCard(
-        OperatingMode.MOBILE,
-        "Walking or driving an area, route or vehicle",
-        listOf(
-            "GPS path with radios on the live map",
-            "Trackers and radios moving with you",
-            "Map exports: KML, GPX, GeoJSON, WiGLE CSV",
-        ),
-    ),
-)
-
-/** Shown at every launch after the disclaimer and permissions. */
-@Composable
-fun ModePicker(
-    receiver: ReceiverSource,
-    onReceiver: (ReceiverSource) -> Unit,
-    onChoose: (OperatingMode) -> Unit,
-) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(
-        Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 24.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        Text(
-            "TSCM FIELD TOOL",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text("Signals in the Room", style = MaterialTheme.typography.headlineLarge, color = ink)
-        Box(
-            Modifier
-                .width(56.dp)
-                .height(4.dp)
-                .background(BrandBlue),
-        )
-        ReceiverPicker(receiver, onReceiver)
-        Text("Choose a mode", style = MaterialTheme.typography.titleMedium, color = muted)
-        for (card in modeCards) {
-            ModeCardView(card, onClick = { onChoose(card.mode) })
-        }
-        Text(
-            "You can switch modes from the header at any time. An open session keeps recording.",
-            style = MaterialTheme.typography.bodySmall,
-            color = muted,
-        )
-    }
-}
-
-@Composable
-private fun ModeCardView(card: ModeCard, onClick: () -> Unit) {
-    val ink = MaterialTheme.colorScheme.onSurface
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(10.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Row(Modifier.height(IntrinsicSize.Min)) {
-            // Blue spine, like the field guide cover.
-            Box(
-                Modifier
-                    .width(6.dp)
-                    .fillMaxHeight()
-                    .background(BrandBlue),
-            )
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(card.mode.title(), style = MaterialTheme.typography.headlineSmall, color = ink)
-                Text(card.subtitle, style = MaterialTheme.typography.bodyMedium, color = muted)
-                for (point in card.points) {
-                    Row {
-                        Text("•", color = MaterialTheme.colorScheme.primary)
-                        Text(
-                            point,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ink,
-                            modifier = Modifier.padding(start = 8.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * Static Sweep strip above the live list: optional baseline, room sweep, then compare.
@@ -183,9 +60,9 @@ fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
                     Button(onClick = vm::endSit, modifier = Modifier.fillMaxWidth()) { Text("Stop baseline") }
                 }
                 open != null -> {
-                    BarLine("Room sweep recording · ${open.name}")
+                    BarLine("${if (open.mobile) "Mobile survey" else "Room sweep"} recording · ${open.name}")
                     if (open.stationary) RotationLine(state)
-                    Button(onClick = vm::endSit, modifier = Modifier.fillMaxWidth()) { Text("Stop room sweep") }
+                    Button(onClick = vm::endSit, modifier = Modifier.fillMaxWidth()) { Text(if (open.mobile) "Stop survey" else "Stop room sweep") }
                 }
                 room != null && baseline != null -> {
                     BarLine("Sweep done. Compare the room to the baseline to see what is new or stronger.")
@@ -215,6 +92,33 @@ fun StaticSweepBar(state: SitrUi, vm: SitrViewModel) {
                             Text("Start room sweep")
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/** Mobile Survey strip above the live list: start and stop the recording that alerts sound in. */
+@Composable
+fun MobileSurveyBar(state: SitrUi, vm: SitrViewModel) {
+    val open = state.sit.open
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, modifier = Modifier.fillMaxWidth()) {
+        Column(
+            Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (open == null) {
+                BarLine("Alerts sound only while the survey is recording.")
+                Button(onClick = { vm.startSit(vm.defaultSitName()) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("Start survey")
+                }
+            } else {
+                BarLine(
+                    if (open.mobile) "Survey recording, alerts on · ${open.name}"
+                    else "Another sweep is recording, alerts silent · ${open.name}",
+                )
+                Button(onClick = vm::endSit, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (open.mobile) "Stop survey" else "Stop that sweep")
                 }
             }
         }
@@ -294,7 +198,7 @@ private fun BarLine(text: String) {
 
 private fun isBaseline(sit: SitSummary): Boolean = sit.name.startsWith(SitrViewModel.BASELINE_PREFIX)
 
-/** Receiver dropdown. Same setting on the mode screen and in Settings → Scanning. */
+/** Receiver dropdown. Settings → Scanning. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit) {
@@ -342,21 +246,21 @@ fun ReceiverPicker(selected: ReceiverSource, onSelect: (ReceiverSource) -> Unit)
         }
         if (selected == ReceiverSource.NETWORK) {
             Text(
-                "Join the site's Wi-Fi network, then open Network Check from the header.",
+                "Join the site's Wi-Fi network, then open Network Check from Home.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
         if (selected == ReceiverSource.MICROPHONE) {
             Text(
-                "Open Ultrasound from the header, then tap Start listening.",
+                "Open Ultrasound from Home, then tap Start listening.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )
         }
         if (selected.isSdr) {
             Text(
-                "Plug the receiver in with a USB-C OTG adapter, then open Spectrum from the header.",
+                "Plug the receiver in with a USB-C OTG adapter, then open Spectrum from Home.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
             )

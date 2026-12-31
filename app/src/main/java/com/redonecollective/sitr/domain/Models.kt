@@ -103,11 +103,11 @@ enum class ReceiverSource {
         NETWORK, MICROPHONE -> null
     }
 
-    /** An external SDR choice (opens Spectrum from the header). */
+    /** An external SDR choice (opens Spectrum). */
     val isSdr: Boolean get() = this == SDR_24M_1_7G || this == SDR_1M_6G
 }
 
-/** Chosen on the mode screen at every launch. */
+/** Chosen by its tile on Home. */
 enum class OperatingMode {
     /** One room or site. Strength list, Hunt, optional baseline then room. */
     STATIC,
@@ -1464,7 +1464,7 @@ object MapCameraMarksSerializer : KSerializer<MapCameraMarks> {
 
 @Serializable
 data class AppSettings(
-    /** Receiver picked on the mode screen or Settings → Scanning. */
+    /** Receiver picked on Home or in Settings → Scanning. */
     val receiver: ReceiverSource = ReceiverSource.PHONE,
     /** Kept in settings packs. The UI is always dark; Night mode is the red overlay. */
     val darkTheme: Boolean = true,

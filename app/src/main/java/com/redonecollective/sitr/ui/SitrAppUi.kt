@@ -29,7 +29,7 @@ import androidx.compose.material.icons.outlined.Lan
 import com.redonecollective.sitr.ui.screen.NetworkCheckScreen
 import com.redonecollective.sitr.domain.OperatingMode
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.Home
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -144,6 +144,7 @@ import com.redonecollective.sitr.ui.screen.LanguageDoor
 import com.redonecollective.sitr.ui.screen.LanguageOverlays
 import com.redonecollective.sitr.ui.screen.AircraftRecordScreen
 import com.redonecollective.sitr.ui.screen.DeviceDetailScreen
+import com.redonecollective.sitr.ui.screen.HomeScreen
 import com.redonecollective.sitr.ui.screen.HuntScreen
 import com.redonecollective.sitr.ui.screen.FiltersScreen
 import com.redonecollective.sitr.ui.screen.FleetsScreen
@@ -168,7 +169,6 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
     val state by vm.ui.collectAsStateWithLifecycle()
     val language by vm.language.collectAsStateWithLifecycle()
     val languageRev by LanguageText.revision.collectAsStateWithLifecycle()
-    val operatingMode by vm.mode.collectAsStateWithLifecycle()
     var splashDone by rememberSaveable { mutableStateOf(false) }
     val importLanguage = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
@@ -189,12 +189,6 @@ fun SitrRoot(vm: SitrViewModel, onRequestPermissions: () -> Unit) {
                 DisclaimerGate(onAccept = vm::acceptDisclaimer)
             } else if (!state.permissionsOk) {
                 PermissionGate(onRequestPermissions)
-            } else if (operatingMode == null) {
-                ModePicker(
-                    receiver = state.settings.receiver,
-                    onReceiver = vm::setReceiver,
-                    onChoose = vm::chooseMode,
-                )
             } else {
                 SitrShell(state, vm)
             }
@@ -426,7 +420,12 @@ private fun AppUpdateNotice(title: String, body: String, onClose: () -> Unit) {
 private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
-    val route = backStackEntry?.destination?.route ?: "live"
+    val route = backStackEntry?.destination?.route ?: "home"
+    val operatingMode by vm.mode.collectAsStateWithLifecycle()
+    // The live list belongs to a kind of sweep. Without one, Home is where it gets picked.
+    LaunchedEffect(route, operatingMode) {
+        if (route == "live" && vm.mode.value == null) nav.popBackStack("home", false)
+    }
     val radioPage by vm.radioPage.collectAsStateWithLifecycle()
     LaunchedEffect(radioPage, backStackEntry) {
         if (radioPage == null || backStackEntry == null) return@LaunchedEffect
@@ -634,7 +633,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
         topBar = {
-            if (route != "detail" && route != "hunt") {
+            if (route != "home" && route != "detail" && route != "hunt") {
                 TopAppBar(
                     expandedHeight = 52.dp,
                     title = {
@@ -661,7 +660,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                         LanguageText.text("ui.fieldwatch.sit.paused")
                                     state.sit.open != null -> LanguageText.text("ui.fieldwatch.sit")
                                     state.displayPaused -> LanguageText.text("ui.fieldwatch.paused")
-                                    else -> (vm.mode.collectAsStateWithLifecycle().value?.title() ?: "Signals in the Room").uppercase()
+                                    else -> (toolTitle(route) ?: operatingMode?.title() ?: "Signals in the Room").uppercase()
                                 },
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
@@ -765,10 +764,10 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                 )
                             }
                         }
-                        IconButton(onClick = vm::changeMode) {
+                        IconButton(onClick = { nav.popBackStack("home", false) }) {
                             Icon(
-                                Icons.Outlined.SwapHoriz,
-                                "Switch between Static Sweep and Mobile Survey",
+                                Icons.Outlined.Home,
+                                "Home",
                                 tint = MaterialTheme.colorScheme.onSurface,
                             )
                         }
@@ -814,7 +813,7 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             }
         },
         bottomBar = {
-            if (route != "detail" && route != "hunt") {
+            if (route != "home" && route != "detail" && route != "hunt") {
                 Column {
                     if (route == "live" && (state.filter.arrivalsOnly || state.filter.movingWithYou)) {
                         LiveSessionBar(
@@ -905,16 +904,30 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
     ) { pad ->
         NavHost(
             nav,
-            startDestination = "live",
+            startDestination = "home",
             modifier = Modifier.padding(pad),
             enterTransition = { EnterTransition.None },
             exitTransition = { ExitTransition.None },
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
         ) {
+            composable("home") {
+                HomeScreen(
+                    state = state,
+                    onOpen = { tile ->
+                        tile.mode?.let(vm::chooseMode)
+                        nav.navigate(tile.route) { launchSingleTop = true }
+                    },
+                    onReceiver = vm::setReceiver,
+                    onOpenSweep = {
+                        vm.openRecordingSweep()
+                        nav.navigate("live") { launchSingleTop = true }
+                    },
+                    onStopSweep = vm::endSit,
+                )
+            }
             composable("live") {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val staticMode = vm.mode.collectAsStateWithLifecycle().value == OperatingMode.STATIC
                     Column(Modifier.fillMaxSize()) {
                         if (state.settings.receiver.isSdr) {
                             RfCapturePanel(
@@ -923,7 +936,11 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
                                 onOpenSpectrum = { nav.navigate("sdr") { launchSingleTop = true } },
                             )
                         }
-                        if (staticMode) StaticSweepBar(state, vm)
+                        when (operatingMode) {
+                            OperatingMode.STATIC -> StaticSweepBar(state, vm)
+                            OperatingMode.MOBILE -> MobileSurveyBar(state, vm)
+                            null -> Unit
+                        }
                         LiveScanBar(state, vm)
                         Box(Modifier.weight(1f)) {
                             CompositionLocalProvider(
@@ -1031,6 +1048,12 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
             composable("net") {
                 NetworkCheckScreen(
                     net = vm.net,
+                    state = state,
+                    onStartScan = vm::startLiveScan,
+                    onOpen = { device ->
+                        vm.select(device)
+                        nav.navigate("detail")
+                    },
                     acknowledged = state.settings.networkCheckAck,
                     onAcknowledge = vm::acknowledgeNetworkCheck,
                 )
@@ -1181,6 +1204,16 @@ private fun SitrShell(state: SitrUi, vm: SitrViewModel) {
         )
     }
     }
+}
+
+/** Header title of a tool that is not part of a sweep mode. */
+private fun toolTitle(route: String): String? = when (route) {
+    "net" -> "Network Check"
+    "sdr" -> "Spectrum"
+    "ultrasound" -> "Ultrasound"
+    "reports" -> "Reports"
+    "settings" -> "Settings"
+    else -> null
 }
 
 @Composable

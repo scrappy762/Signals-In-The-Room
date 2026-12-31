@@ -855,7 +855,7 @@ class SitrApp : Application() {
         aircraft = AircraftStore(File(filesDir, "aircraft-history.json"))
         trusted = TrustedNetworkStore(File(filesDir, "trusted-networks.json"), scope)
         cells = CellStore(File(filesDir, "cell-places.json"), scope)
-        alerter = Alerter(this)
+        alerter = Alerter(this) { sits.ui.value.open?.soundsAlerts == true }
         tak = TakPublisher(this)
         gnssProfile = GnssProfileStore(this)
         gnssRaw = GnssRawFiles(File(filesDir, "gnss-raw"))
@@ -1047,14 +1047,16 @@ class SitrApp : Application() {
     }
 
     /** Same start the Reports button uses. False when a sit is already open. */
-    suspend fun startNamedSit(name: String, heardSince: Long = 0L, stationary: Boolean = false): Boolean {
+    suspend fun startNamedSit(name: String, heardSince: Long = 0L, stationary: Boolean = false, mobile: Boolean = false): Boolean {
         val heard = devices.devices.value.filter { !it.gone && it.lastSeen >= heardSince }
         val started = sits.start(
             name, heard, config.fleets, config.watchlist,
             stationary = stationary,
+            mobile = mobile,
             friendly = sessionFriendly.value,
             notes = sessionNotes.value,
         ) ?: return false
+        if (mobile) alerter.soundsStarted()
         withContext(Dispatchers.IO) { sdrResults.begin(started.id) }
         return true
     }

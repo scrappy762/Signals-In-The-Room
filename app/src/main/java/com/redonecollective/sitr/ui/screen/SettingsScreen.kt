@@ -477,6 +477,12 @@ fun SettingsScreen(
                 SitrSwitch(settings.alertsEnabled, { on -> vm.updateSettings { it.copy(alertsEnabled = on) } })
             }
             Text(
+                "Every alert in the app beeps, speaks and vibrates only while a Mobile Survey is recording. " +
+                    "At other times alerts are shown without sound.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
                 LanguageText.text("ui.beep.voice.flash.jump"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
