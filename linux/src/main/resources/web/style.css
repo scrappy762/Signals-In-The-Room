@@ -20,7 +20,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 button{cursor:pointer;white-space:nowrap;background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:7px 13px;font-weight:600}button:hover{border-color:var(--blue)}button:disabled{opacity:.45;cursor:default}
 button.go{background:var(--deep);border-color:var(--deep);color:#fff}button.stop{background:#8E2033;border-color:#8E2033;color:#fff}button.plain{background:none;border:0;padding:4px;color:var(--dim)}
 :focus-visible{outline:2px solid var(--blue);outline-offset:2px}
-input[type=text],select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}textarea{min-height:90px;resize:vertical}
+input[type=text],input[type=password],select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}textarea{min-height:90px;resize:vertical}
 label.field{display:grid;gap:4px;font-weight:600;font-size:12.5px;color:var(--dim)}label.field>*{color:var(--ink);font-weight:400;font-size:14px}
 label.check{display:flex;gap:9px;align-items:center}label.check input{accent-color:var(--deep);width:16px;height:16px;margin:0}
 .seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;background:none;padding:7px 4px;color:var(--dim)}.seg button.on{background:var(--client-bg);color:#CFE1F7}
@@ -44,3 +44,4 @@ dl{display:grid;grid-template-columns:104px minmax(0,1fr);gap:5px 10px;margin:14
 .legend{color:var(--dim);font-size:12.5px}.legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin:0 5px 0 12px}
 @media(max-width:900px){body{grid-template-columns:200px minmax(0,1fr)}main{padding:18px}.lead{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:no-preference){.gauge i{transition:width .3s}}
+#wigle .seen{border-top:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}#wigle .seen>button{display:block;margin-top:6px}#wigle ul{list-style:none;margin:6px 0 0;padding:0;max-height:320px;overflow:auto}#wigle li{padding:6px 0;border-top:1px solid #1D2126}#wigle a{color:var(--blue)}

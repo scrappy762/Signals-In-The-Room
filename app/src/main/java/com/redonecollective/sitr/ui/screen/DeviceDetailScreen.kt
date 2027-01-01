@@ -748,6 +748,8 @@ fun DeviceDetailScreen(
                         }
                     }
                 }
+                val here = vm.ui.collectAsStateWithLifecycle().value
+                WigleCard(device, vm.wigle, demoMode, here.phoneLat, here.phoneLon)
             }
 
             if (device.serviceUuids.isNotEmpty() || facts.serviceData.isNotEmpty()) {

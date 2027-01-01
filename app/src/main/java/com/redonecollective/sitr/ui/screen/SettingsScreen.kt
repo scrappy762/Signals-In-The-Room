@@ -213,6 +213,7 @@ fun SettingsScreen(
                     catalogVersion = state.catalogVersion,
                     takInstallTag = state.takInstallTag,
                     gnssReady = gnssReady,
+                    wigleKeySet = vm.wigle.ui.collectAsStateWithLifecycle().value.keySet,
                     languageName = language.snap.activeName,
                     namedRadioCount = state.watchlist.count { it.deviceKey != null },
                     onNamedRadios = onRadioBookmarks,
@@ -1103,6 +1104,8 @@ fun SettingsScreen(
                     onRemove = vm::removeLanguagePack,
                 )
             }
+            if (topic == SettingsTopic.WIGLE) WigleSettings(vm.wigle)
+
             if (topic == SettingsTopic.DELETE) {
                 DeleteDataPage(vm)
             }
@@ -1536,6 +1539,7 @@ private enum class SettingsTopic(val titleKey: String) {
     TRACKER("settings.topic.tracker"),
     SWARM("settings.topic.swarm"),
     TAK("settings.topic.tak"),
+    WIGLE(""),
     LOGGING("settings.topic.logging"),
     SIGNATURES("settings.topic.signatures"),
     LANGUAGE("settings.topic.language"),
@@ -1543,7 +1547,7 @@ private enum class SettingsTopic(val titleKey: String) {
     DELETE("settings.topic.delete"),
     ;
 
-    fun title(): String = LanguageText.text(titleKey)
+    fun title(): String = if (this == WIGLE) "WiGLE lookup" else LanguageText.text(titleKey)
 }
 
 @Composable
@@ -1552,6 +1556,7 @@ private fun SettingsTopicList(
     catalogVersion: Int,
     takInstallTag: String,
     gnssReady: Boolean,
+    wigleKeySet: Boolean,
     languageName: String,
     namedRadioCount: Int,
     onNamedRadios: () -> Unit,
@@ -1600,6 +1605,7 @@ private fun SettingsTopicList(
             settings.takEnabled -> "${LanguageText.text("ui.on.label")} · ${TakInstall.callsign(settings.takCallsign, takInstallTag)}"
             else -> LanguageText.text("ui.off.label")
         },
+        SettingsTopic.WIGLE to if (wigleKeySet) "Key saved" else "No key",
         SettingsTopic.LOGGING to if (settings.loggingEnabled) LanguageText.text("ui.on.label") else LanguageText.text("ui.off.label"),
         SettingsTopic.SIGNATURES to "Catalog $catalogVersion",
         SettingsTopic.BACKUP to LanguageText.text("ui.export.import"),

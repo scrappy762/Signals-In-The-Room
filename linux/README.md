@@ -72,6 +72,14 @@ Laptop microphones usually stop near 20 to 24 kHz. That covers the 18 to 20 kHz 
 sensors, which need a USB ultrasonic microphone. The app reads the microphone's real rate, estimates where it stops and
 prints that in the report. To check yours, play a 19 kHz tone on a phone at arm's length. No sound is recorded.
 
+### See where else a network has been seen
+
+1. Add your own WiGLE key under **Settings**.
+2. Open an access point, or a client device that is looking for networks, and press **Look up**.
+
+Each lookup sends that one name or address to wigle.net. A Wi-Fi capture turns the laptop's Wi-Fi internet off, so stop
+it first or use a cable. [More about WiGLE lookups](../README.md#wigle-lookup), including its license terms.
+
 ## What it hears
 
 | Radio | What you get |
@@ -98,7 +106,7 @@ It uses the same signature list, maker lookup and frequency plan as the Android 
 Captures only receive. They never join, probe, disconnect or interfere with a network, and Bluetooth
 scanning is passive. The one part that sends anything is the client network scan, which runs only when
 you start it. It never logs in, guesses passwords or reads traffic. Wi-Fi message content is cut off inside the radio helper, so it is never stored or
-shown. Nothing is sent to the internet. Jobs are in `~/.local/share/sitr`, readable only by your user.
+shown. Nothing is sent to the internet, except a WiGLE lookup when you press its button. Jobs are in `~/.local/share/sitr`, readable only by your user.
 
 Survey only places where you have permission to.
 

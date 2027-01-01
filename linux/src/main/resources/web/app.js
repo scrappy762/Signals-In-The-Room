@@ -33,7 +33,7 @@ function toast(msg) {
 }
 const act = (path, body) => call(path, body || {}).then((r) => { refresh(); return r; }).catch((e) => toast(e.message));
 
-const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["sound", "Ultrasound"], ["report", "Job and report"]];
+const VIEWS = [["leads", "To check"], ["clusters", "Clusters"], ["wifi", "Wi-Fi"], ["network", "Client network"], ["bluetooth", "Bluetooth"], ["spectrum", "Spectrum"], ["sound", "Ultrasound"], ["report", "Job and report"], ["settings", "Settings"]];
 const RESOLUTIONS = { OPEN: "Not yet resolved", CLEARED: "Found: not malicious", EXPECTED: "Known, expected here", NOT_FOUND: "Could not locate", THREAT: "Found: suspected device" };
 let view = "leads", state = null, home = null, tab = "clusters", wifiTab = "aps", picked = null, drawn = "";
 const sorts = {};
@@ -70,6 +70,7 @@ async function showHome() {
         el("td", { class: "dimt" }, new Date(j.created).toLocaleString()),
         el("td", { class: "dimt num" }, `${j.aps} access points, ${j.clients} clients, ${j.ble} Bluetooth`),
         el("td", {}, el("button", { onclick: (e) => { e.stopPropagation(); sureDelete(e.target, j); } }, "Delete")))))) : el("p", { class: "empty" }, "No jobs yet."),
+    el("h2", {}, "Settings"), wigleSettings(),
   );
 }
 function sureDelete(button, job) {
@@ -268,6 +269,7 @@ const pages = {
       !on && (s.seconds || s.baseline) ? el("p", { class: "row dimt" }, s.baseline ? `Outside reference: ${s.baselineSeconds} s.` : "No outside reference yet.", s.baseline ? el("button", { class: "plain", onclick: () => act("soundclear", { outside: true }) }, "Clear reference") : null, s.seconds ? el("button", { class: "plain", onclick: () => act("soundclear", {}) }, "Clear room results") : null) : null,
     ];
   },
+  settings: () => [el("h1", {}, "Settings"), wigleSettings()],
   report() {
     const j = state.job, put = (k) => (e) => act("job", { [k]: e.target.value });
     const names = [...new Set([...state.aps.map((a) => a.ssid).filter(Boolean), ...j.clientNetworks])].sort((a, b) => a.localeCompare(b));
@@ -301,7 +303,7 @@ function render(force) {
   detail();
   // A page being typed in or chosen from is left alone.
   const busy = $("main").contains(document.activeElement) && /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
-  if (!force && (busy || view === "report")) return;
+  if (!force && (busy || ["report", "settings"].includes(view))) return;
   const top = $("main").scrollTop, old = $("drawing"), ear = $("soundlive"), near = $("locating");
   $("main").replaceChildren(...pages[view]().filter(Boolean));
   if (old && $("drawing") && !force) $("drawing").replaceWith(old);
@@ -445,7 +447,7 @@ function detail() {
   const facts = [["Address", d.mac], ["Maker", d.maker], ["Match", d.match], ap && ["Network", ap.ssid || "Hidden"], ap && ["Security", ap.security], ap && ["Channel", `${ap.ch} (${ap.band})`], ap && ["Devices", ap.members],
     sta && ["Connected to", sta.bssid ? `${sta.ssid || "Hidden network"} (${sta.bssid})` : "Nothing"], sta && sta.asks.length && ["Looking for", sta.asks.join(", ")], ble && ["Name", ble.name], ble && ["Type", ble.type],
     ["Strongest", d.max === null ? "Not measured" : d.max + " dBm"], d.outside !== null && ["Outside", d.outside + " dBm"], ["Last heard", ago < 3 ? "Now" : ago < 120 ? ago + " seconds ago" : Math.round(ago / 60) + " minutes ago"]].filter((f) => f && f[1] !== "" && f[1] !== null);
-  if (!$("graph")) $("detail").replaceChildren(el("div", { id: "facts" }), el("div", { id: "graph" }));
+  if (!$("graph")) $("detail").replaceChildren(el("div", { id: "facts" }), el("div", { id: "graph" }), el("div", { id: "wigle" }));
   const held = state.radio.locked && state.radio.freq === d.freq;
   $("facts").replaceChildren(
     el("div", { class: "row", style: "justify-content:space-between" }, el("b", {}, ap ? "Access point" : sta ? "Client device" : "Bluetooth device"), el("button", { onclick: () => { if (state.radio.locked) act("lock", { freq: null }); picked = null; $("detail").hidden = true; } }, "Close")),
@@ -454,7 +456,64 @@ function detail() {
     el("p", { class: "sub" }, "Walk slowly. A higher number (closer to zero) means closer."),
     !ble && d.freq && state.radio.wifi ? el("button", { onclick: () => act("lock", { freq: held ? null : d.freq }) }, held ? "Scan all channels again" : "Stay on its channel") : null,
     el("dl", {}, facts.flatMap(([k, v]) => [el("dt", {}, k), el("dd", {}, v)])));
+  elsewhere(ap, sta);
   call("history/" + picked).then((h) => { if ($("graph")) $("graph").innerHTML = h.svg; }).catch(() => {});
+}
+
+// ---------- WiGLE: where else a network has been seen ----------
+
+let wigle = null;
+const wigleSaw = {};
+/** The operator's own key. It goes to SITR and is never sent back to this page. */
+function wigleSettings() {
+  const box = el("div", { class: "card" });
+  const fill = (note, bad) => {
+    const name = el("input", { type: "text", autocomplete: "off", spellcheck: false, maxLength: 128 }), token = el("input", { type: "password", autocomplete: "new-password", maxLength: 128 });
+    const say = el("p", { class: bad ? "warntext" : "meter", style: "margin:12px 0 0", role: "status" }, note || "");
+    const go = (path, body, done) => call(path, body).then(async (r) => { wigle = await call("wigle"); if ($("wigle")) $("wigle").dataset.shape = ""; fill(done || r); }).catch((e) => { say.textContent = e.message; say.className = "warntext"; });
+    box.replaceChildren(
+      el("b", {}, "WiGLE lookup"),
+      el("p", { class: "sub" }, "Shows where else a network has been seen: an access point, or a network that a device is looking for. Each operator uses their own key from a free wigle.net account. On your WiGLE account page, press “Show my token” and copy the two values."),
+      wigle.set ? el("p", { class: "live" }, "A key is saved on this laptop.") : null,
+      el("form", { onsubmit: (e) => { e.preventDefault(); go("wiglekey", { name: name.value, token: token.value }, "Key saved."); } },
+        el("div", { class: "grid" }, el("label", { class: "field" }, "API Name", name), el("label", { class: "field" }, "API Token", token)),
+        el("div", { class: "row", style: "margin-top:12px" }, el("button", { class: "go" }, wigle.set ? "Replace key" : "Save key"),
+          wigle.set ? el("button", { type: "button", onclick: () => { say.className = "meter"; say.textContent = "Asking WiGLE…"; go("wigletest", {}); } }, "Test key") : null,
+          wigle.set ? el("button", { type: "button", onclick: () => go("wigleclear", {}, "Key removed.") }, "Remove key") : null)),
+      say, el("p", { class: "sub" }, wigle.privacy), el("p", { class: "sub" }, wigle.license),
+      el("p", { class: "sub", style: "margin-bottom:0" }, "The key is kept in a private file on this laptop, outside your jobs and reports. Lookup results are not added to reports."));
+  };
+  (wigle ? Promise.resolve(wigle) : call("wigle")).then((w) => { wigle = w; fill(); }).catch((e) => toast(e.message));
+  return box;
+}
+/** Lookups for the device that is open. Redrawn only when something in it changes, so the buttons hold still. */
+function elsewhere(ap, sta) {
+  const box = $("wigle");
+  const asks = ap ? [["ADDRESS", ap.mac, "This address"], ap.ssid && ["NAME", ap.ssid, `The name “${ap.ssid}”`]].filter(Boolean) : sta ? sta.asks.map((n) => ["NAME", n, `“${n}”`]) : [];
+  if (!asks.length) { box.replaceChildren(); box.dataset.shape = ""; return; }
+  if (!wigle) { call("wigle").then((w) => { wigle = w; }).catch(() => {}); return; }
+  const id = ([kind, text]) => state.job.id + "|" + kind + "|" + text;
+  const shape = JSON.stringify([picked, wigle.set, asks.map((a) => [a, wigleSaw[id(a)]])]);
+  if (box.dataset.shape === shape) return;
+  box.dataset.shape = shape;
+  const look = (a) => {
+    wigleSaw[id(a)] = { wait: true };
+    detail();
+    call("wiglelook", { kind: a[0], text: a[1] }).then((r) => (wigleSaw[id(a)] = r)).catch((e) => (wigleSaw[id(a)] = { error: e.message })).then(() => detail());
+  };
+  box.replaceChildren(
+    el("h2", {}, sta ? "Networks it looks for, on WiGLE" : "Seen elsewhere, on WiGLE"),
+    !wigle.set && !state.job.demo ? el("p", { class: "sub" }, "Add your WiGLE key to see where else this has been reported. ", el("button", { onclick: () => { view = "settings"; picked = null; $("detail").hidden = true; render(true); } }, "Open Settings"))
+      : el("div", {}, el("p", { class: "meter" }, state.job.demo ? "This is a demo. The results are made up and nothing is sent." : wigle.privacy),
+        asks.map((a) => {
+          const r = wigleSaw[id(a)];
+          return el("div", { class: "seen" }, el("b", {}, a[2]),
+            !r || r.wait || r.error ? [el("button", { disabled: !!(r && r.wait), onclick: () => look(a) }, r && r.wait ? "Asking WiGLE…" : "Look up"), r && r.error ? el("p", { class: "warntext" }, r.error) : null]
+              : [el("div", {}, r.headline), el("p", { class: "meter" }, r.meaning),
+                r.places.length ? el("ul", {}, r.places.map((p) => el("li", {},
+                  el("a", { href: `https://www.openstreetmap.org/?mlat=${p.lat}&mlon=${p.lon}#map=16/${p.lat}/${p.lon}`, target: "_blank", rel: "noreferrer", title: "Open on OpenStreetMap" }, p.area || p.at),
+                  el("div", { class: "meter" }, [p.area ? p.at : "", p.seen, p.networks > 1 ? p.networks + " access points" : ""].filter(Boolean).join(" · "))))) : null]);
+        })));
 }
 
 // ---------- loop ----------
