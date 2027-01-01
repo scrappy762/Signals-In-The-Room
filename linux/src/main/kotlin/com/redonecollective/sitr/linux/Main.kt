@@ -42,7 +42,7 @@ fun main(args: Array<String>) {
     loadLookups()
     val helper = System.getProperty("sitr.helper") ?: HELPER
     val command = if (System.getProperty("user.name") == "root") listOf(helper) else listOf("pkexec", helper)
-    val app = App(store, command, demoOnly = "--demo" in args)
+    val app = App(store, command, demoOnly = "--demo" in args, assistant = Assistant(ModelFile(File(root, "model"))))
     val done = CountDownLatch(1)
     val server = Server(app) { done.countDown() }
     server.start()

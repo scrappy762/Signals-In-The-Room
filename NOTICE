@@ -26,3 +26,9 @@ Added in Signals in the Room:
 
   Inter typeface (app/src/main/res/font), Copyright (c) 2016 The Inter Project
   Authors, SIL Open Font License 1.1 (app/src/main/assets/licenses/Inter-OFL.txt).
+
+  LiteRT-LM (Linux version only), Copyright Google LLC, Apache License 2.0.
+
+  The Linux version can download the Gemma 4 E2B model when the user asks.
+  Gemma is made by Google and is under the Apache License 2.0. It is not
+  included in this repository or in the installer.

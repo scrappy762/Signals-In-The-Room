@@ -151,6 +151,12 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             "soundclear" -> app.clearSound(flag("outside"))
             "locate" -> app.locate(text("receiver"), text("hz").toLong(), text("reach").toLongOrNull() ?: 1L, flag("live"))
             "locatestop" -> app.stopLocating()
+            "modelfetch" -> app.fetchModel()
+            "aistop" -> app.stopAssistant()
+            "advise" -> app.advise(text("key"))
+            "summary" -> app.draftSummary()
+            "summarykeep" -> app.keepSummary(text("text"), flag("accept"))
+            "summarydrop" -> app.dropSummary()
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
             "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }

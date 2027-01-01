@@ -138,6 +138,10 @@ data class Scope(
     val phonesOff: Boolean = false,
 )
 
+/** A plain-language page for the client. It is in the report only once [accepted], and only while [basis] still holds. */
+@Serializable
+data class ClientSummary(val text: String, val basis: String, val at: Long, val accepted: Boolean = false)
+
 @Serializable
 data class Job(
     val id: String,
@@ -157,6 +161,7 @@ data class Job(
     val sdr: SdrResults = SdrResults(),
     /** Scans of the client's network, one per network. */
     val lan: List<LanScan> = emptyList(),
+    val summary: ClientSummary? = null,
     /** Made-up signals from the built-in demo. Marked on every page of a report. */
     val demo: Boolean = false,
 ) {

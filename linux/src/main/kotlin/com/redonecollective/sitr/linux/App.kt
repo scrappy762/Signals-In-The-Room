@@ -20,7 +20,12 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.File
 
 /** Everything the screen can do. One job is open at a time, and one capture runs at a time. */
-class App(private val store: JobStore, helper: List<String>, private val demoOnly: Boolean = false) {
+class App(
+    private val store: JobStore,
+    helper: List<String>,
+    private val demoOnly: Boolean = false,
+    private val assistant: Assistant = Assistant(ModelFile(File(System.getProperty("java.io.tmpdir"), "sitr-no-model"))),
+) {
     class Refused(message: String) : Exception(message)
 
     @Volatile private var survey: Survey? = null
@@ -35,7 +40,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
     @Volatile private var capturing = false
     /** A capture, a network scan, the microphone or a signal being located is on. */
-    val busy: Boolean get() = capturing || lan.state.running || ear.state.running || sdr.locating.running
+    val busy: Boolean get() = capturing || lan.state.running || ear.state.running || sdr.locating.running || assistant.state.running
     private var saved: Job? = null
     @Volatile var reportStatus = ""
         private set
@@ -114,10 +119,46 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private fun idle() {
         if (capturing) throw Refused("Stop the capture first.")
         if (lan.state.running) throw Refused("Wait for the network scan to finish, or stop it.")
+        // A download has nothing to do with the job that is open.
+        if (assistant.state.running && assistant.model.ready) assistant.stop()
         ear.stop()
         ear.track(null, false)
         sdr.stop()
     }
+
+    fun fetchModel() = assistant.fetch()
+    fun stopAssistant() = assistant.stop()
+
+    /** The model wants every processor core, and so does a capture. */
+    private fun quiet() { if (capturing || lan.state.running) throw Refused("Stop the capture first. The writing model would slow it down.") }
+
+    @Synchronized
+    fun draftSummary() {
+        quiet()
+        val s = current()
+        val job = s.job()
+        if (job.captures.none { it.phase == Phase.ROOM }) throw Refused("Capture in a room first.")
+        val basis = Assist.basis(job)
+        assistant.summarize(job) { d -> s.edit { it.copy(summary = ClientSummary(d.text, basis, System.currentTimeMillis())) } }
+    }
+
+    fun advise(key: String) {
+        quiet()
+        val job = current().job()
+        assistant.advise(job, Screening.leads(job).firstOrNull { it.key == key } ?: throw Refused("That item is no longer flagged."))
+    }
+
+    /** Saves the operator's wording. Accepting is refused when the findings have moved on since the draft. */
+    fun keepSummary(text: String, accept: Boolean) {
+        // The whole job: what edit() hands over leaves out the devices heard.
+        val job = current().job()
+        val old = job.summary ?: throw Refused("There is no summary yet.")
+        if (accept && old.basis != Assist.basis(job)) throw Refused("The findings have changed since this was written. Write it again.")
+        if (accept && text.isBlank()) throw Refused("The summary is empty.")
+        edit { it.copy(summary = old.copy(text = text.trim().take(20_000), accepted = accept)) }
+    }
+
+    fun dropSummary() = edit { it.copy(summary = null) }
 
     /** The microphones to choose from. The demo needs none. */
     fun mics(): JsonObject = buildJsonObject {
@@ -303,6 +344,7 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     }
 
     fun shutdown() {
+        assistant.stop()
         lan.stop()
         runCatching { ear.stop() }
         runCatching { sdr.stop() }
@@ -379,8 +421,14 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
                 for (l in leads) addJsonObject {
                     val m = job.marks[l.key] ?: Mark()
                     put("key", l.key); put("rfHz", l.rfHz); put("source", l.source); put("id", l.identifier); put("maker", l.vendor); put("signal", l.signal); put("why", l.why)
-                    put("priority", l.priority.name); put("resolution", m.resolution.name); put("note", m.note)
+                    put("priority", l.priority.name); put("resolution", m.resolution.name); put("note", m.note); put("advice", assistant.advice(l).orEmpty())
                 }
+            }
+            putJsonObject("ai") {
+                val on = assistant.state
+                put("ready", assistant.model.ready); put("unchecked", assistant.model.unchecked); put("path", assistant.model.file.path); put("size", ModelFile.gb(ModelFile.SIZE))
+                put("running", on.running); put("doing", on.doing); put("percent", on.percent); put("message", on.message)
+                job.summary?.let { c -> putJsonObject("summary") { put("text", c.text); put("at", c.at); put("accepted", c.accepted); put("current", c.basis == Assist.basis(job)) } }
             }
             putJsonArray("aps") {
                 for (a in job.aps.values) addJsonObject {

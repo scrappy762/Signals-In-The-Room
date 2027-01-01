@@ -72,6 +72,24 @@ Laptop microphones usually stop near 20 to 24 kHz. That covers the 18 to 20 kHz 
 sensors, which need a USB ultrasonic microphone. The app reads the microphone's real rate, estimates where it stops and
 prints that in the report. To check yours, play a 19 kHz tone on a phone at arm's length. No sound is recorded.
 
+### Write with AI (optional)
+
+A writing model that runs on the laptop can do two things. It never sets a priority, a mark or a conclusion.
+
+- **Client summary**, under **Job and report**, drafts a plain-language summary of the flagged items. Edit it, then
+  accept it. Only an accepted summary goes in the report, marked as drafted with AI. If a finding changes afterward,
+  the summary is left out until you write or accept it again.
+- **How to check it**, on an item under **To check**, says what the item could be and how to look for it.
+
+To set it up, press **Download the model** under **Client summary**. It is one 2.6 GB file from Hugging Face. For a laptop that is
+never online, get the file on another computer and copy it to the folder the app shows. The app checks the file
+before using it.
+
+- It needs about 3 GB of free memory while it writes. A summary takes a few seconds an item on a recent laptop, longer on an old one.
+- Network, device and room names are swapped for labels like "Network A" before the model sees them.
+- The app refuses drafts that call the area clear, accuse anyone, or add numbers that are not in the findings, and
+  uses its own wording instead. **The model can still be wrong, so read every draft.**
+
 ## What it hears
 
 | Radio | What you get |
@@ -98,7 +116,8 @@ It uses the same signature list, maker lookup and frequency plan as the Android 
 Captures only receive. They never join, probe, disconnect or interfere with a network, and Bluetooth
 scanning is passive. The one part that sends anything is the client network scan, which runs only when
 you start it. It never logs in, guesses passwords or reads traffic. Wi-Fi message content is cut off inside the radio helper, so it is never stored or
-shown. Nothing is sent to the internet. Jobs are in `~/.local/share/sitr`, readable only by your user.
+shown. Nothing about a job is sent to the internet. The app goes online only to download the writing model, and only
+when you press the button. Jobs are in `~/.local/share/sitr`, readable only by your user.
 
 Survey only places where you have permission to.
 
@@ -108,11 +127,13 @@ Survey only places where you have permission to.
   Wi-Fi card to monitor mode, listens, and puts the card back when the app stops or crashes.
 - `src/main/kotlin` is the app. It compiles the shared `domain` code straight from `../app`, so a new
   signature in the Android app is in the next Linux build too.
+- `src/model` runs the writing model (Gemma 4 E2B, through Google's LiteRT-LM) as a separate program, so a crash or a
+  full memory there does not take the app down.
 - `src/main/resources/web` is the window. The app serves it to this laptop only, with a new key each start.
 
 ## Build
 
-Needs a JDK 17 or newer. The Android SDK is not needed.
+Needs a JDK 21 or newer. The Android SDK is not needed.
 
 ```sh
 ./gradlew -p linux test installDist   # from the top of the repository
