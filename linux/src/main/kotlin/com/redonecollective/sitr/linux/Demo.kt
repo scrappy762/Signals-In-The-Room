@@ -3,6 +3,8 @@ package com.redonecollective.sitr.linux
 import com.redonecollective.sitr.data.SdrSource
 import com.redonecollective.sitr.domain.ReceiverSource
 import com.redonecollective.sitr.domain.net.NetworkCheck
+import com.redonecollective.sitr.domain.net.Wigle
+import kotlinx.serialization.json.JsonPrimitive
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
 import java.io.ByteArrayOutputStream
@@ -159,6 +161,22 @@ class Demo(private val survey: () -> Survey) : RadioFeed {
     companion object {
         val CLIENT_NETWORKS = listOf("Demo Office", "Demo Office Guest")
         val NETWORK = JoinedNetwork("demo1", wifi = true, ssid = "Demo Office", ip = "192.168.50.23", prefix = 24, gateway = "192.168.50.1", mac = "5C:B4:7E:00:33:01")
+
+        /** Made-up lookup results, at sea so that no real address is shown. Read by the same code as WiGLE's own answers. */
+        fun wigle(q: Wigle.Query): Wigle.Found {
+            fun row(lat: Double, road: String, first: String, last: String, mac: String) =
+                """{"trilat":$lat,"trilong":-140.0,"ssid":${JsonPrimitive(q.text)},"netid":"$mac","road":"$road","city":"Demo City","firsttime":"$first","lasttime":"$last"}"""
+            val rows = when (q.text) {
+                "HomeNet-5G" -> listOf(row(45.0, "Made-up Street", "2024-03-02", "2026-09-14", "02:00:00:00:00:01"))
+                "Demo Office" -> listOf(row(45.1, "Example Avenue", "2023-06-11", "2026-10-02", "02:00:00:00:00:02"), row(45.3, "Sample Road", "2022-01-20", "2022-08-05", "02:00:00:00:00:03"))
+                "Airport Free WiFi" -> (1..60).map { row(40 + it / 10.0, "Terminal $it", "2021-05-01", "2026-07-${10 + it % 20}", "02:00:00:00:01:%02X".format(it)) }
+                "24:0A:C4:0A:0B:0C" -> return Wigle.parse(
+                    q, """{"success":true,"results":[{"locationData":[{"latitude":45.0,"longitude":-140.0,"time":"2025-02-03"},{"latitude":45.6,"longitude":-140.0,"time":"2026-08-19"}]}]}""",
+                )
+                else -> emptyList()
+            }
+            return Wigle.parse(q, """{"success":true,"totalResults":${rows.size},"results":[${rows.joinToString(",")}]}""")
+        }
 
         /** A made-up scan of the made-up client network. */
         fun lan(now: Long): LanScan {

@@ -168,6 +168,9 @@ data class Job(
 
 /** Jobs on disk, readable only by this user. */
 class JobStore(private val root: File) {
+    /** The app's own folder, which holds the jobs and the operator's WiGLE key. */
+    val home: File get() = root.absoluteFile.parentFile
+
     private val json = Json { ignoreUnknownKeys = true }
 
     init {

@@ -108,6 +108,7 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
                 what == "mics" -> json(x, app.mics())
                 what == "locate" -> json(x, app.located())
                 what == "sound" -> json(x, app.sound())
+                what == "wigle" -> json(x, app.wigleSettings())
                 what.startsWith("drawing/") -> send(x, 200, "image/svg+xml", app.drawing(what.removePrefix("drawing/")).toByteArray())
                 what.startsWith("history/") -> json(x, app.history(what.removePrefix("history/")))
                 else -> send(x, 404, "text/plain", "".toByteArray())
@@ -152,6 +153,10 @@ class Server(private val app: App, port: Int = 0, private val onQuit: () -> Unit
             "locate" -> app.locate(text("receiver"), text("hz").toLong(), text("reach").toLongOrNull() ?: 1L, flag("live"))
             "locatestop" -> app.stopLocating()
             "lock" -> app.lock(b["freq"]?.jsonPrimitive?.intOrNull)
+            "wiglekey" -> app.saveWigleKey(text("name"), text("token"))
+            "wigleclear" -> app.clearWigleKey()
+            "wigletest" -> return send(x, 200, "text/plain; charset=utf-8", app.testWigleKey().toByteArray())
+            "wiglelook" -> return json(x, app.wigle(text("kind"), text("text")))
             "report" -> return send(x, 200, "text/plain", app.report().toByteArray())
             "folder" -> Hardware.onPath("xdg-open")?.let { ProcessBuilder(it, app.reportDir().path).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start() }
             "link" -> return send(x, 200, "text/plain", link().toByteArray())

@@ -67,6 +67,22 @@ class AppTest {
         assertEquals(1, JobStore(File(dir, "jobs")).list().single().stations.size)
     }
 
+    @Test fun `demo lookups are made up and the WiGLE key never comes back`() {
+        loadLookups()
+        val app = App(JobStore(File(dir, "jobs")), helper(), wigleHost = "http://127.0.0.1:1")
+        app.saveWigleKey("AIDmadeup123", "0123abcd")
+        assertTrue(app.wigleSettings()["set"]!!.jsonPrimitive.boolean)
+        assertFalse(app.wigleSettings().toString().contains("0123abcd"))
+        app.create("Demo", demo = true)
+        assertEquals(1, app.wigle("NAME", "HomeNet-5G")["places"]!!.jsonArray.size)
+        assertEquals("Seen in 2 places", app.wigle("ADDRESS", "24:0A:C4:0A:0B:0C")["headline"]!!.jsonPrimitive.content)
+        app.create("Real", demo = false)
+        val why = runCatching { app.wigle("NAME", "HomeNet-5G") }.exceptionOrNull()
+        assertTrue("$why", why is App.Refused && why.message!!.contains("could not be reached"))
+        app.clearWigleKey()
+        assertFalse(File(dir, "wigle.json").exists())
+    }
+
     @Test fun `a helper that cannot start leaves no capture behind`() {
         val app = App(JobStore(File(dir, "jobs")), listOf(File(dir, "missing").path))
         app.create("Test", demo = false)

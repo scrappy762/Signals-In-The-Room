@@ -1,6 +1,9 @@
 package com.redonecollective.sitr.linux
 
+import com.redonecollective.sitr.data.WigleClient
+import com.redonecollective.sitr.data.WigleKeyStore
 import com.redonecollective.sitr.domain.ReceiverSource
+import com.redonecollective.sitr.domain.net.Wigle
 import com.redonecollective.sitr.domain.sdr.Locate
 import com.redonecollective.sitr.domain.sdr.SdrResults
 import com.redonecollective.sitr.domain.sdr.SdrSweep
@@ -20,7 +23,7 @@ import kotlinx.serialization.json.putJsonObject
 import java.io.File
 
 /** Everything the screen can do. One job is open at a time, and one capture runs at a time. */
-class App(private val store: JobStore, helper: List<String>, private val demoOnly: Boolean = false) {
+class App(private val store: JobStore, helper: List<String>, private val demoOnly: Boolean = false, wigleHost: String = Wigle.HOST) {
     class Refused(message: String) : Exception(message)
 
     @Volatile private var survey: Survey? = null
@@ -30,6 +33,8 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     private val sdr = SdrScanner(::current)
     private val lan = LanScanner()
     private val ear = Listener(::current)
+    private val wigleKeys = WigleKeyStore(File(store.home, "wigle.json"))
+    private val wigle = WigleClient(wigleKeys, wigleHost)
     @Volatile private var lanIface = ""
     @Volatile private var captureIface = ""
     private val feed: RadioFeed get() = if (survey?.job()?.demo == true) demo else laptop
@@ -290,6 +295,36 @@ class App(private val store: JobStore, helper: List<String>, private val demoOnl
     }
 
     fun lock(freq: Int?) = feed.lock(freq)
+
+    /** The key itself is never sent back to the window. */
+    fun wigleSettings(): JsonObject = buildJsonObject {
+        put("set", wigleKeys.read() != null); put("privacy", Wigle.PRIVACY); put("license", Wigle.LICENSE)
+    }
+
+    fun saveWigleKey(name: String, token: String) = wigleKeys.save(
+        Wigle.key(name, token) ?: throw Refused("That does not look like a WiGLE key. Copy the API Name and API Token from your WiGLE account page."),
+    )
+
+    fun clearWigleKey() = wigleKeys.clear()
+
+    fun testWigleKey(): String = asking { wigle.test() }.let { if (it.isEmpty()) "The key works." else "The key works. Account: $it." }
+
+    /** Where else an access point's address, or a network name, has been seen. Demo signals are made up, so they are never looked up. */
+    fun wigle(kind: String, text: String): JsonObject {
+        val q = (if (kind == "ADDRESS") Wigle.address(text) else Wigle.name(text)) ?: throw Refused("That cannot be looked up.")
+        val demo = current().job().demo
+        val found = if (demo) Demo.wigle(q) else asking { wigle.look(q) }
+        return buildJsonObject {
+            put("headline", found.headline()); put("meaning", found.meaning()); put("demo", demo)
+            putJsonArray("places") {
+                for (p in found.places) addJsonObject { put("area", p.area); put("at", p.coordinates); put("lat", p.lat); put("lon", p.lon); put("seen", p.seen()); put("networks", p.networks) }
+            }
+        }
+    }
+
+    private fun <T> asking(what: () -> T): T = try { what() } catch (e: Wigle.Problem) {
+        throw Refused(e.message.orEmpty() + if (capturing && e.offline) " The laptop's Wi-Fi internet is off while a Wi-Fi capture runs." else "")
+    }
 
     fun reportDir(): File = File(store.dir(current().job().id), "report")
 

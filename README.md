@@ -8,7 +8,8 @@ operators in the field. It lists and ranks the radio signals around you, using t
 Bluetooth, cellular and GPS receivers and, optionally, an external software-defined radio (SDR). It
 then produces an unbranded report you can hand to a client.
 
-It is designed to run on a phone that is **never connected to the internet**.
+It is designed to run on a phone that is **never connected to the internet**. One optional feature, the
+[WiGLE lookup](#wigle-lookup), needs internet and stays off until the operator adds their own key.
 
 There is also a free [Linux version](linux/README.md) for a Fedora or Debian laptop, which uses the laptop's own
 Wi-Fi in monitor mode.
@@ -29,6 +30,7 @@ Wi-Fi in monitor mode.
 - [The TSCM frequency plan](#the-tscm-frequency-plan)
 - [Cellular downgrade alerts](#cellular-downgrade-alerts)
 - [Offline by design](#offline-by-design)
+- [WiGLE lookup](#wigle-lookup)
 - [Hardware setup](#hardware-setup)
 - [Installing](#installing)
 - [Data, privacy and deleting data](#data-privacy-and-deleting-data)
@@ -74,6 +76,7 @@ It is one layer of an inspection, not the whole inspection.
 | **Changed Bluetooth addresses** | In a Static Sweep, links an address that goes silent to the new one that likely took over, with a confidence level. |
 | **Reports** | PDF and text reports with no app or company branding, plus raw data (CSV, JSON lines, map files). |
 | **Email** | Report plus raw data attached in one email (queued in the outbox until the phone is online). |
+| **WiGLE lookup (optional)** | Shows where else an access point, or its network name, has been seen ([details](#wigle-lookup)). |
 | **Offline maps** | Your path and findings drawn over a map file stored on the phone. |
 
 ---
@@ -389,7 +392,8 @@ network fault.
 ## Offline by design
 
 The app works with no SIM, no Wi-Fi and no mobile data. It never contacts Red One Collective or any
-other internet service by itself.
+other internet service by itself. The optional [WiGLE lookup](#wigle-lookup) contacts wigle.net only when
+the operator presses a lookup button.
 
 | Normally online | In SITR |
 |---|---|
@@ -405,11 +409,35 @@ never leaves the phone. SITR uses it only for:
 1. the 24 MHz – 1.7 GHz receiver's driver app, which passes samples to SITR inside the phone (127.0.0.1)
 2. the optional TAK feed, if an operator turns it on and enters an address on a local network
 3. the optional Network Check, which talks only to devices on the Wi-Fi network the phone has joined
+4. the optional WiGLE lookup, if an operator adds their own key and presses a lookup button
 
 The "install other apps" permission has been removed.
 
 **Offline maps.** Build an MBTiles file (PNG or JPEG tiles) for your area on a computer with QGIS or
 Mobile Atlas Creator, from a map source whose terms allow offline use, and copy it to the phone.
+
+---
+
+## WiGLE lookup
+
+[WiGLE](https://wigle.net) is a public database of Wi-Fi networks reported by volunteers. With your own WiGLE key,
+SITR can show where else a network has been seen.
+
+| You look up | You get | Android | Linux |
+|---|---|---|---|
+| An access point's address | The places that access point was reported | Yes | Yes |
+| An access point's name | Other networks with the same name | Yes | Yes |
+| A name that a device is looking for (a probe request) | Networks the device may have joined before | No: phones cannot hear these | Yes |
+
+1. Make a free account on wigle.net. On its account page, press **Show my token**.
+2. Copy the API Name and API Token into **Settings → WiGLE lookup** (Linux: **Settings**), then **Test key**.
+3. Open an access point, or on Linux a client device, and press a lookup button.
+
+- **It sends data out.** Each lookup sends that network's name or address to wigle.net under your account. Nothing is
+  sent until you press the button. Consider client confidentiality first.
+- **A match is a lead, not proof.** Many networks share a name, and addresses can be copied.
+- **WiGLE's terms.** Lookups are limited per day, and using the data for profit needs a commercial license from WiGLE.
+- The key stays on the device, outside settings backups, reports and exports. Results are not added to reports.
 
 ---
 
@@ -480,7 +508,8 @@ Each build is numbered automatically (`SITR-0.1.N`) and installs over the previo
 
 ## Data, privacy and deleting data
 
-- Everything stays **on the phone** unless the operator exports, shares or emails it.
+- Everything stays **on the phone** unless the operator exports, shares or emails it, or runs a
+  [WiGLE lookup](#wigle-lookup), which sends one network's name or address to wigle.net.
 - Exports and reports can contain location and device data. **Treat them as operationally sensitive.**
 - **Smart Summary** builds a prompt from scan data for pasting into an AI chat app. Pasting it sends
   that data to whichever AI service is used, so consider client confidentiality before using it.
