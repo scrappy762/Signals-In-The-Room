@@ -84,20 +84,28 @@ object Wigle {
         }
     }
 
-    /** [total] is WiGLE's own count, which can be more than the rows it sent. */
-    data class Found(val query: Query, val places: List<Place>, val total: Int, val rows: Int) {
+    /**
+     * [total] is WiGLE's own count, which can be more than the [read] rows it sent and, for a name, includes other
+     * capitals. [exact] is how many of those rows are spelled the way it was asked.
+     */
+    data class Found(val query: Query, val places: List<Place>, val total: Int, val read: Int, val exact: Int) {
+        /** WiGLE has more than it sent, so a count of exact matches would be a guess. */
+        private val partial: Boolean get() = total > read
+
         fun headline(): String = when {
-            places.isEmpty() -> "Not in WiGLE"
+            query.kind == Kind.NAME && partial ->
+                "$total networks use this name, in any capitals. Of the first $read, ${if (exact == 0) "none is" else if (exact == 1) "1 is" else "$exact are"} spelled exactly like this"
+            places.isEmpty() -> if (read > exact) "Not in WiGLE with these capitals" else "Not in WiGLE"
             query.kind == Kind.ADDRESS -> if (places.size == 1) "Seen in one place" else "Seen in ${places.size} places"
-            total > rows -> "$total networks use this name. Showing the first $rows, in ${places.size} places"
-            else -> "$total network${if (total == 1) "" else "s"} with this name, in ${places.size} place${if (places.size == 1) "" else "s"}"
+            else -> "$exact network${if (exact == 1) "" else "s"} with this name, in ${places.size} place${if (places.size == 1) "" else "s"}"
         }
 
         fun meaning(): String = when {
+            query.kind == Kind.NAME && (if (partial) total else exact) > COMMON -> "Many unrelated networks use this name, so it says little about where the device has been."
+            places.isEmpty() && read > exact -> "It only lists the name with other capitals, which devices treat as a different network."
             places.isEmpty() -> "Nobody has reported it. That is common for new, private or rarely passed networks, and is not a warning by itself."
             query.kind == Kind.ADDRESS && places.size == 1 -> "WiGLE volunteers reported this access point here."
             query.kind == Kind.ADDRESS -> "An access point that moves may be a hotspot, a vehicle or equipment brought from elsewhere. Addresses can also be copied."
-            total > COMMON -> "Many unrelated networks use this name, so it says little about where the device has been."
             else -> "A device that asks for this name has probably joined a network called that. It may not be one of these."
         }
 
@@ -123,14 +131,13 @@ object Wigle {
                 net.list("locationData").mapNotNull { spot(it, query.text, "latitude", "longitude", area, "time", "lastupdt") }
                     .ifEmpty { listOfNotNull(spot(net, query.text, "trilat", "trilong", area, "firsttime", "lasttime")) }
             }
-            // WiGLE's match may ignore capitals, but a device that asks for "Cafe" does not want "CAFE".
+            // WiGLE ignores capitals, but a device that asks for "Cafe" does not want "CAFE".
             Kind.NAME -> results.filter { it.text("ssid") == query.text }
                 .mapNotNull { spot(it, it.text("netid"), "trilat", "trilong", area(it), "firsttime", "lasttime") }
         }
-        val same = if (query.kind == Kind.NAME) results.count { it.text("ssid") == query.text } else results.size
-        // Its total counts other spellings too, so it is only used when every row matched.
-        val total = if (same == results.size) maxOf(root.text("totalResults").toIntOrNull() ?: same, same) else same
-        return Found(query, group(spots, query.kind), total, same)
+        val exact = if (query.kind == Kind.NAME) results.count { it.text("ssid") == query.text } else results.size
+        val total = maxOf(root.text("totalResults").toIntOrNull() ?: results.size, results.size)
+        return Found(query, group(spots, query.kind), total, results.size, exact)
     }
 
     /** What an HTTP status means for the operator, or null when the answer can be read. */
@@ -143,7 +150,7 @@ object Wigle {
         else -> "WiGLE did not answer as expected ($code)."
     }
 
-    fun nothing(query: Query) = Found(query, emptyList(), 0, 0)
+    fun nothing(query: Query) = Found(query, emptyList(), 0, 0, 0)
 
     /** The account the key belongs to. */
     fun account(body: String): String {

@@ -65,9 +65,8 @@ class WigleTest {
     }
 
     @Test fun nearbyReportsAreOnePlaceAndOtherSpellingsAreLeftOut() {
-        val f = Wigle.parse(cafe, answer(row("Cafe", 45.0), row("Cafe", 45.001, "02:00:00:00:00:03"), row("Cafe", 46.0), row("CAFE", 50.0), total = 900))
-        assertEquals(2, f.places.size)
-        assertEquals(3, f.total)
+        val f = Wigle.parse(cafe, answer(row("Cafe", 45.0), row("Cafe", 45.001, "02:00:00:00:00:03"), row("Cafe", 46.0), row("CAFE", 50.0)))
+        assertEquals("3 networks with this name, in 2 places", f.headline())
         val first = f.places.single { it.networks == 2 }
         assertEquals("A St, B", first.area)
         assertEquals("Seen 2020-01-02 to 2025-01-02", first.seen())
@@ -75,9 +74,14 @@ class WigleTest {
     }
 
     @Test fun aNameSharedByManyIsNotPresentedAsALead() {
-        val f = Wigle.parse(cafe, answer(row("Cafe", 45.0), total = 5_000))
-        assertTrue(f.headline().startsWith("5000 networks use this name"))
-        assertTrue(f.meaning().contains("says little"))
+        // As the real service answers: capitals ignored, a hundred rows at most, and few or none spelled as asked.
+        val some = Wigle.parse(cafe, answer(row("Cafe", 45.0), row("CAFE", 46.0), total = 19_185))
+        assertEquals("19185 networks use this name, in any capitals. Of the first 2, 1 is spelled exactly like this", some.headline())
+        assertTrue(some.meaning().contains("says little"))
+        val none = Wigle.parse(cafe, answer(row("CAFE", 46.0), total = 30))
+        assertTrue(none.headline().contains("none is spelled"))
+        assertTrue(none.meaning().contains("says little"))
+        assertEquals("Not in WiGLE with these capitals", Wigle.parse(cafe, answer(row("CAFE", 46.0))).headline())
     }
 
     @Test fun anAddressThatMovedShowsEachPlace() {
