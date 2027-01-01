@@ -100,10 +100,11 @@ It is one layer of an inspection, not the whole inspection.
 
 ---
 
-## Modes
+## Home screen
 
-The app asks for a mode every time it starts. You can switch from the header at any time; an open Sweep
-keeps recording.
+The app opens on a home screen with a tile for each tool: **Static Sweep**, **Mobile Survey**, **Network Check**,
+**Spectrum**, **Ultrasound**, **Reports** and **Settings**. The house icon in the header goes back to it at any time.
+An open Sweep keeps recording, and Home shows it with **Open** and **Stop**.
 
 ### Static Sweep: one room or site
 
@@ -114,6 +115,9 @@ keeps recording.
 ### Mobile Survey: walking or driving an area, route or vehicle
 
 - Opens the live map with your GPS path and the radios heard along it.
+- **Start survey** above the live view records the Sweep.
+- **Alerts beep, speak and vibrate only here, and only while the survey is recording.** At any other time they are
+  shown on screen without sound. Hunt with Beep on always sounds, because you start it yourself.
 - Emphasizes trackers and devices moving with you, cellular changes along the route, and drones.
 - Exports map files (KML, GPX, GeoJSON) and WiGLE CSV.
 
@@ -121,7 +125,7 @@ keeps recording.
 
 ## Receivers
 
-Choose the receiver on the mode screen or in **Settings → Scanning**. Receivers are labeled by
+**Spectrum** on the home screen asks which external receiver you have. Change it in **Settings → Scanning**. Receivers are labeled by
 frequency range.
 
 | Receiver (as shown in the app) | Example hardware | Connection | What it adds |
@@ -141,7 +145,7 @@ with the other, and both appear in the same report.
 
 ### Ultrasound
 
-Choose **Ultrasound** as the receiver, open it from the header and tap **Start listening**. Android asks for the
+Open **Ultrasound** from the home screen and tap **Start listening**. Android asks for the
 microphone the first time.
 
 1. Listen outside or in the hallway for a minute, then tap **Use as baseline**.
@@ -165,8 +169,9 @@ the receivers; installing the current version over one of them removes that and 
 ### Network Check
 
 Join the site's Wi-Fi (a hotel room's guest network, an office network with the client's permission),
-pick **Network Check** as the receiver and open it from the header (network icon). **Run check** lists
-the devices on that network and flags camera-like ones. The results become a **Network Check** section
+open **Network Check** from the home screen. **Run check** lists
+the devices on that network and flags camera-like ones. The same page also lists the Wi-Fi access points and Bluetooth
+devices the phone hears over the air, which need no network and no check. The results become a **Network Check** section
 in the current Sweep's report, and a `TSCM-Sweep-network-….csv` file in the email.
 
 What it does, in about 10–20 seconds on a /24 network:
@@ -235,7 +240,7 @@ sweep strip (**View**), on the device page, and in the report under **Bluetooth 
 
 ### Route or vehicle (Mobile Survey)
 
-1. Choose **Mobile Survey** and start a Sweep.
+1. Open **Mobile Survey** and tap **Start survey**.
 2. Drive or walk the route. The map shows your path and the radios heard along it.
 3. Watch for tracker and "moving with you" alerts, and cellular downgrade alerts.
 4. Stop the Sweep and make the report, or export map files.
@@ -424,7 +429,7 @@ Mobile Atlas Creator, from a map source whose terms allow offline use, and copy 
 1. Install the free **Rtl-sdr driver** app (`marto.rtl_tcp_andro`). On an offline phone, get its APK
    while online and sideload it.
 2. Plug the receiver in with a USB-C OTG adapter.
-3. Choose **External SDR · 24 MHz – 1.7 GHz**, open **Spectrum** from the header, tap **Connect
+3. Choose **External SDR · 24 MHz – 1.7 GHz**, open **Spectrum** from the home screen, tap **Connect
    receiver**.
 
 ### 1 MHz – 6 GHz receiver (HackRF One / PortaPack)

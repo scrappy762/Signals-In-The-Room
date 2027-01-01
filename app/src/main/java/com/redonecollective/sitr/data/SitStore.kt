@@ -206,6 +206,7 @@ class SitStore(
         watchlist: List<WatchTarget>,
         now: Long = System.currentTimeMillis(),
         stationary: Boolean = false,
+        mobile: Boolean = false,
         friendly: Set<String> = emptySet(),
         notes: Map<String, String> = emptyMap(),
     ): SitSummary? {
@@ -221,6 +222,7 @@ class SitStore(
                 watchDeviceKeys = watchKeys,
                 watchedFleetIds = watchedFleets,
                 stationary = stationary,
+                mobile = mobile,
             )
             friendly.forEach { session.setFriendly(it, true) }
             notes.forEach { (key, note) -> session.setNote(key, note) }

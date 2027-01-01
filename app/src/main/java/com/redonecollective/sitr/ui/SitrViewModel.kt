@@ -144,6 +144,7 @@ import com.redonecollective.sitr.domain.SitDebrief
 import com.redonecollective.sitr.domain.SitDiff
 import com.redonecollective.sitr.domain.SitDiffPrompt
 import com.redonecollective.sitr.domain.SitPathPlot
+import com.redonecollective.sitr.domain.SitSummary
 import com.redonecollective.sitr.domain.SitUi
 import com.redonecollective.sitr.radio.RadioPermissions
 import kotlinx.coroutines.CancellationException
@@ -1195,9 +1196,9 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
     val ultrasound = UltrasoundController(viewModelScope, app, app.sdrResults) { app.sits.openSitId() }
     val net = NetworkCheckController(viewModelScope, app)
 
-    private val _mode = MutableStateFlow<OperatingMode?>(null)
+    private val _mode = MutableStateFlow(app.sits.ui.value.open?.let(::modeOf))
 
-    /** Null until the operator picks Static Sweep or Mobile Survey. Asked at every launch. */
+    /** Null until the operator opens Static Sweep or Mobile Survey from Home. */
     val mode: StateFlow<OperatingMode?> = _mode.asStateFlow()
 
     /**
@@ -1239,9 +1240,17 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         updateSettings { it.copy(networkCheckAck = true) }
     }
 
-    /** Header switch: back to the mode screen. An open session keeps recording. */
-    fun changeMode() {
-        _mode.value = null
+    private fun modeOf(sit: SitSummary): OperatingMode? = when {
+        sit.mobile -> OperatingMode.MOBILE
+        sit.stationary -> OperatingMode.STATIC
+        else -> null
+    }
+
+    /** Home's Open button: the live list, laid out for the sweep that is recording. */
+    fun openRecordingSweep() {
+        val open = app.sits.ui.value.open ?: return
+        val mode = modeOf(open) ?: _mode.value ?: OperatingMode.STATIC
+        if (mode != _mode.value) chooseMode(mode)
     }
 
     /** Optional Static Sweep baseline: a session named Baseline, recorded outside or in the hallway. */
@@ -2360,6 +2369,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
 
     fun startSit(name: String) {
         val stationary = _mode.value == OperatingMode.STATIC
+        val mobile = _mode.value == OperatingMode.MOBILE
         // A sweep with the radios off would record nothing. Start them, and leave out what the
         // stopped scan heard: it may be from another room.
         val restarted = scanHold.value != null
@@ -2367,7 +2377,7 @@ class SitrViewModel(application: Application) : AndroidViewModel(application) {
         val heardSince = if (restarted) scanStartedAt else 0L
         net.newSession()
         viewModelScope.launch {
-            app.startNamedSit(name, heardSince, stationary)
+            app.startNamedSit(name, heardSince, stationary, mobile)
             publishSitNotice()
         }
     }

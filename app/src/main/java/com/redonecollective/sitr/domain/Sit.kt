@@ -78,8 +78,13 @@ data class SitSummary(
     val extraAttentionCount: Int = 0,
     /** Started from Static Sweep. The phone stays put, so changing Bluetooth addresses are matched. */
     val stationary: Boolean = false,
+    /** Started from Mobile Survey. */
+    val mobile: Boolean = false,
 ) {
     val open: Boolean get() = endAt == null
+
+    /** Alerts beep, speak and vibrate only while a Mobile Survey is recording. */
+    val soundsAlerts: Boolean get() = open && mobile
 
     fun durationMs(now: Long = System.currentTimeMillis()): Long =
         ((endAt ?: now) - startAt).coerceAtLeast(0L)
@@ -943,9 +948,10 @@ class SitSession(
             watchedFleetIds: Set<String>,
             id: String = Sit.newId(),
             stationary: Boolean = false,
+            mobile: Boolean = false,
         ): SitSession {
             val session = SitSession(
-                SitSummary(id = id, name = Sit.resolveName(name, now), startAt = now, stationary = stationary),
+                SitSummary(id = id, name = Sit.resolveName(name, now), startAt = now, stationary = stationary, mobile = mobile),
             )
             session.seedHeard(heard, fleets, watchDeviceKeys, watchedFleetIds)
             session.dirty = true
